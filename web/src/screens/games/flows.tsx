@@ -1,88 +1,103 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Glass } from '../../components/Glass';
 import { GlassButton } from '../../components/GlassButton';
 import { PageShell } from '../../components/PageShell';
+import type { FlowRuleRow } from '../../bridge/protocol';
 import type { ScreenProps } from '../types';
-import { Cap, Inert } from './parts';
+import { Cap } from './parts';
 
 /**
  * 流程图：Views/Games/FlowEditorPage.xaml（70 行）+ 同名 code-behind。
  * 一条规则用人话读三行：什么时候看（触发）· 当什么成立（条件）· 那么做什么（动作）；
- * 一条一段，靠发丝线分，不再一摞同款卡片。
+ * 一条一段，靠发丝线分，不再一摞同款卡片。规则读自地图（flows.list），改完立刻落盘。
  */
 
-type Rule = {
-  id: string;
-  name: string;
-  enabled: boolean;
-  trigger: string;
-  when: string;
-  then: string;
-};
+export function Flows({ bridge, back }: ScreenProps) {
+  const [rows, setRows] = useState<FlowRuleRow[]>([]);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [ticket, setTicket] = useState(0);
 
-/**
- * 静态一条示例规则：名字、触发档、条件与动作的写法全部取自源码里的示例文案
- * （FlowViewModels 的新建提示「例：天黑了开门口的灯」与 FlowCondition/FlowAction.Describe 的句式）。
- */
-const SEED: Rule[] = [
-  {
-    id: 'seed',
-    name: '天黑了开门口的灯',
-    enabled: true,
-    trigger: '太阳换档（黑天）',
-    when: '当 现在是黑天',
-    then: '那么 把「门口的灯」改成「开」',
-  },
-];
+  useEffect(() => {
+    let alive = true;
+    void bridge
+      .request('flows.list', {})
+      .then((result) => {
+        if (!alive) return;
+        setRows(result.rules);
+        setStatus(
+          result.rules.length === 0
+            ? '还没有规则。点「＋ 新规则」写一条；多层与/或的条件可以让 AI 帮你写。'
+            : `共 ${result.rules.length} 条规则。`,
+        );
+      })
+      .catch((cause: unknown) => {
+        if (alive) setStatus(cause instanceof Error ? cause.message : '流程图规则读不出来。');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [bridge, ticket]);
 
-export function Flows({ back }: ScreenProps) {
-  const [rows, setRows] = useState<Rule[]>(SEED);
-  const [status, setStatus] = useState(
-    `共 ${SEED.length} 条规则。宿主还没有读写流程规则的方法（flows.list / flows.save），这里的增删改只留在这个页面。`,
-  );
-
-  const refresh = (next: Rule[], message: string) => {
-    setRows(next);
-    setStatus(next.length === 0 ? '还没有规则。点「＋ 新规则」写一条；多层与/或的条件可以让 AI 帮你写。' : message);
+  /** 每条规则的写操作都走同一扇门：真的发给宿主，回来重读；失败就把宿主那句原话留在页头。 */
+  const write = async (work: () => Promise<string>) => {
+    if (busy) return;
+    setBusy(true);
+    setStatus('');
+    try {
+      setStatus(await work());
+      setTicket((n) => n + 1);
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '宿主没有应答，这一步没做完。');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const add = () => {
-    const name = window.prompt('新规则\n给这条规则起个名字（例：天黑了开门口的灯）');
-    if (name === null) return;
-    const what = window.prompt('提示什么？\n一句话（会以 Toast 弹出来）');
-    if (what === null) return;
-    const rule: Rule = {
-      id: `r${rows.length + 1}`,
-      name: name.trim(),
-      enabled: true,
-      trigger: '手动',
-      when: '当 只要触发',
-      then: `那么 说一句：${what.trim()}`,
-    };
-    refresh([...rows, rule], `共 ${rows.length + 1} 条规则。只留在这个页面：宿主还没有保存流程规则的方法（flows.save）。`);
+    const name = window.prompt('新规则：给这条规则起个名字（例：天黑了开门口的灯）');
+    if (name === null || name.trim().length === 0) return;
+    const what = window.prompt('提示什么？一句话，规则跑起来时会弹出来');
+    if (what === null || what.trim().length === 0) return;
+    void write(async () => {
+      await bridge.request('flows.save', {
+        name: name.trim(),
+        trigger: 'manual',
+        actions: [{ kind: 'notify', text: what.trim() }],
+      });
+      return '新建了一条规则（触发方式：手动）。';
+    });
   };
 
-  const edit = (row: Rule) => {
-    const name = window.prompt('改规则\n这条规则叫什么？', row.name);
-    if (name === null) return;
-    refresh(
-      rows.map((item) => (item.id === row.id ? { ...item, name: name.trim() } : item)),
-      '规则已改好。',
-    );
+  const edit = (row: FlowRuleRow) => {
+    const name = window.prompt('改规则：这条规则叫什么？', row.name);
+    if (name === null || name.trim().length === 0) return;
+    void write(async () => {
+      await bridge.request('flows.save', { id: row.id, name: name.trim(), enabled: row.enabled, trigger: row.trigger });
+      return '名字改好了。';
+    });
   };
 
-  const toggle = (row: Rule) => {
-    const enabled = !row.enabled;
-    refresh(
-      rows.map((item) => (item.id === row.id ? { ...item, enabled } : item)),
-      enabled ? '已启用。' : '已停用：这条规则不再自动触发，手动跑仍可用。',
-    );
+  const toggle = (row: FlowRuleRow) => {
+    void write(async () => {
+      await bridge.request('flows.save', { id: row.id, name: row.name, enabled: !row.enabled });
+      return row.enabled ? '已停用：这条规则不再自动触发，手动跑仍可用。' : '已启用。';
+    });
   };
 
-  const remove = (row: Rule) => {
-    if (!window.confirm(`删掉这条规则？\n${row.name}`)) return;
-    refresh(rows.filter((item) => item.id !== row.id), '已删掉。');
+  const remove = (row: FlowRuleRow) => {
+    if (!window.confirm(`删掉这条规则？${row.name}`)) return;
+    void write(async () => {
+      await bridge.request('flows.delete', { id: row.id });
+      return '已删掉。';
+    });
   };
+
+  const run = (row: FlowRuleRow) =>
+    void write(async () => {
+      const result = await bridge.request('flows.run', { nameOrId: row.id });
+      return result.message;
+    });
 
   return (
     <PageShell>
@@ -150,10 +165,9 @@ export function Flows({ back }: ScreenProps) {
                   {row.then}
                 </span>
                 <div style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--w-space-1)' }}>
-                  {/* 试跑要在宿主里真的执行一遍规则，桥里没有这条方法：停在禁用态，不演一个「跑完了」。 */}
-                  <Inert>
-                    <GlassButton size="sm">试跑</GlassButton>
-                  </Inert>
+                  <GlassButton size="sm" onClick={() => run(row)}>
+                    试跑
+                  </GlassButton>
                   <GlassButton size="sm" onClick={() => edit(row)}>
                     改
                   </GlassButton>

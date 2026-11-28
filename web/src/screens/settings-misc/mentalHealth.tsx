@@ -4,7 +4,8 @@ import { PageShell } from '../../components/PageShell';
 import { SignalButton } from '../../components/SignalButton';
 import { Card, Field, PageHeader, Select } from '../../components/kit';
 import type { ScreenProps } from '../types';
-import { Inert } from './parts';
+import type { MentalStateRow } from '../../bridge/protocol';
+
 
 /**
  * 心理状况（Views/Settings/MentalHealthPage.xaml）：一句「这不是诊断」，安全感读数与小模型整理开关，
@@ -181,6 +182,62 @@ export function MentalHealth({ bridge, back }: ScreenProps) {
   const [condition, setCondition] = useState('');
   const [severity, setSeverity] = useState('轻度');
   const [note, setNote] = useState('');
+  const [charId, setCharId] = useState('');
+  const [active, setActive] = useState<MentalStateRow[]>([]);
+  const [status, setStatus] = useState('');
+  const [ticket, setTicket] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    void bridge
+      .request('characters.list', {})
+      .then(async ({ characters }) => {
+        const first = characters[0];
+        if (!first || !alive) return;
+        setCharId(first.id);
+        const result = await bridge.request('mental.list', { charId: first.id });
+        if (alive) setActive(result.states);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [bridge, ticket]);
+
+  /** 加到当前角色：真的写进角色身上（严重度 1/2/3）。 */
+  const add = async () => {
+    if (!charId) {
+      setStatus('还没有角色：先在名册里建一个，再给它挂状况。');
+      return;
+    }
+    if (condition.trim().length === 0) {
+      setStatus('先从 116 条里选一条。');
+      return;
+    }
+    setStatus('');
+    try {
+      const degree = severity === '重度' ? 3 : severity === '中度' ? 2 : 1;
+      const result = await bridge.request('mental.set', { charId, condition: condition.trim(), severity: degree, note: note.trim() });
+      setStatus(result.message);
+      setCondition('');
+      setNote('');
+      setTicket((n) => n + 1);
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '这一条没有加上。');
+    }
+  };
+
+  const removeOne = async (row: MentalStateRow) => {
+    if (!charId) return;
+    if (!window.confirm(`摘掉「${row.name}」？这条状况会从 TA 的人设里退出去。`)) return;
+    try {
+      await bridge.request('mental.remove', { charId, condition: row.id });
+      setStatus(`摘掉了「${row.name}」。`);
+      setTicket((n) => n + 1);
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '这一条没有摘掉。');
+    }
+  };
 
   return (
     <PageShell>
@@ -219,6 +276,35 @@ export function MentalHealth({ bridge, back }: ScreenProps) {
           </Card>
 
           <Card>
+            <p style={subhead}>现在身上挂着的</p>
+            {active.length === 0 ? (
+              <p style={caption}>还没有挂任何状况：TA 现在按主设定里的样子来。</p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {active.map((row) => (
+                  <div key={row.id} style={{ display: 'flex', alignItems: 'center', gap: 'var(--w-space-2)' }}>
+                    <span style={{ ...bodyText, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {row.name}
+                    </span>
+                    <span style={caption}>{`${row.severityText} · 稳定 ${Math.round(row.stability * 100)}%`}</span>
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => void removeOne(row)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') void removeOne(row);
+                      }}
+                      style={{ ...caption, color: 'var(--w-signal)', cursor: 'pointer' }}
+                    >
+                      摘掉
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card>
             <p style={subhead}>添加一条</p>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 'var(--w-space-2)' }}>
               <Select
@@ -235,10 +321,9 @@ export function MentalHealth({ bridge, back }: ScreenProps) {
               placeholder="备注：触发点 / 来源 / 想被怎么对待（可留空）"
               label="备注"
             />
-            <div>
-              <Inert>
-                <SignalButton>加到当前角色</SignalButton>
-              </Inert>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--w-space-2)', flexWrap: 'wrap' }}>
+              <SignalButton onClick={() => void add()}>加到当前角色</SignalButton>
+              {status ? <span style={caption}>{status}</span> : null}
             </div>
             <p style={caption}>{CATALOG_NOTE}</p>
           </Card>

@@ -69,6 +69,9 @@ public sealed class WebBridge
     /// <summary>关系网：节点、边、分片布局、参数模型与量化检索。</summary>
     private readonly RelationNetworkService _net;
 
+    /// <summary>一次「生成整套桌宠动画」的取消令牌：取消落在两帧之间，画好的帧留下。</summary>
+    private CancellationTokenSource? _petCts;
+
     /// <summary>一次 <c>voice.listen</c> 的取消令牌：<c>voice.cancel</c> 与它接的正是引擎自己的 StopListening。</summary>
     private CancellationTokenSource? _voiceCts;
 
@@ -378,6 +381,16 @@ public sealed class WebBridge
         "map.travel" => await MapTravelAsync(p),
         "map.search" => await MapSearchAsync(p),
         "map.amapKey.set" => MapAmapKeySet(p),
+        "flows.list" => FlowsList(),
+        "flows.run" => await FlowsRunAsync(p),
+        "flows.save" => await FlowsSaveAsync(p),
+        "flows.delete" => await FlowsDeleteAsync(p),
+        "mental.list" => await MentalListAsync(p),
+        "mental.set" => await MentalSetAsync(p),
+        "mental.remove" => await MentalRemoveAsync(p),
+        "pet.studio.state" => await PetStudioStateAsync(p),
+        "pet.studio.generate" => await PetStudioGenerateAsync(p),
+        "pet.studio.cancel" => PetStudioCancel(),
         "map.build" => await MapBuildAsync(p),
         "map.adopt" => await MapAdoptAsync(p),
         "map.importJson" => await MapImportJsonAsync(),
@@ -681,6 +694,256 @@ public sealed class WebBridge
         if (rel is null) throw new WebBridgeException("E_BACKEND", "这张图没能写成头像（角色不存在或格式不支持）。");
         Emit("data.changed", new { what = "characters" });
         return new { canceled = false, avatarUrl = AssetUrl(rel) };
+    }
+
+    // ==================== 流程图规则 ====================
+
+    /// <summary>试跑用的触发清单：主机能把「什么时候看」落到服务上的那几种。</summary>
+    private static object DescribeFlowRule(FlowRule rule) => new
+    {
+        id = rule.Id,
+        name = rule.Name,
+        enabled = rule.Enabled,
+        trigger = rule.Trigger,
+        triggerKey = rule.TriggerKey,
+        triggerText = FlowTriggers.Display(rule.Trigger),
+        when = rule.Condition?.Describe() ?? "只要触发",
+        then = rule.Actions.Count == 0 ? "（还没有动作）" : string.Join("；", rule.Actions.Select(a => a.Describe())),
+        actions = rule.Actions.Count,
+        cooldown = rule.CooldownSeconds,
+        note = rule.Note,
+    };
+
+    private static readonly string[] FlowTriggerIds =
+    {
+        FlowTriggers.SceneEnter, FlowTriggers.StateChange, FlowTriggers.Tick, FlowTriggers.Manual,
+        FlowTriggers.TrafficLight, FlowTriggers.Time, FlowTriggers.Sun, FlowTriggers.Affection, FlowTriggers.AiCall,
+    };
+
+    /// <summary><c>flows.list</c>：这张地图上的流程图规则（按写入顺序）与可选的触发种类。</summary>
+    private object? FlowsList()
+    {
+        return new
+        {
+            rules = _map.Map.Flows.Select(DescribeFlowRule).ToList(),
+            triggers = FlowTriggerIds.Select(id => new { id, text = FlowTriggers.Display(id) }).ToList(),
+        };
+    }
+
+    /// <summary>
+    /// <c>flows.run</c>：真的试跑一条规则（走 FlowService.RunRuleAsync，与游戏里触发时同一条路）。
+    /// 名字对不上就如实说，不假装跑过。
+    /// </summary>
+    private async Task<object?> FlowsRunAsync(JsonElement p)
+    {
+        var service = Application.Current?.Handler?.MauiContext?.Services?
+            .GetService(typeof(FlowService)) as FlowService
+            ?? throw new WebBridgeException("E_BACKEND", "流程服务没有注册到 DI，跑不了规则。");
+        var nameOrId = OptionalText(p, "nameOrId").Trim();
+        if (nameOrId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "flows.run 需要 {nameOrId}。");
+        var ok = await service.RunRuleAsync(nameOrId);
+        Emit("data.changed", new { what = "flows" });
+        return new
+        {
+            ok,
+            message = ok ? $"跑了一遍「{nameOrId}」：动作执行完了，去场景里看结果。" : $"没跑成「{nameOrId}」：没有这条规则，或者它现在被停用了。",
+        };
+    }
+
+    /// <summary>
+    /// <c>flows.save</c>：整条规则写回地图（名字 / 启用 / 触发 / 动作 / 冷却）。
+    /// 传 id 是改，不传是新建；动作只收「提示」与「改状态」这两种能安全表达的。
+    /// </summary>
+    private async Task<object?> FlowsSaveAsync(JsonElement p)
+    {
+        var name = RequiredText(p, "name").Trim();
+        if (name.Length == 0) throw new WebBridgeException("E_REJECTED", "规则要先有个名字。");
+        var map = _map.Map;
+        var id = OptionalText(p, "id").Trim();
+        var rule = id.Length > 0 ? map.FlowById(id) : null;
+        if (rule is null)
+        {
+            rule = new FlowRule { Id = Guid.NewGuid().ToString("N")[..8] };
+            map.Flows.Add(rule);
+        }
+        rule.Name = name;
+        rule.Enabled = OptionalBool(p, "enabled") ?? rule.Enabled;
+        var trigger = OptionalText(p, "trigger").Trim();
+        if (trigger.Length > 0) rule.Trigger = trigger;
+        rule.TriggerKey = OptionalText(p, "triggerKey").Trim();
+        rule.CooldownSeconds = p.TryGetProperty("cooldown", out var cd) && cd.ValueKind == JsonValueKind.Number
+            ? Math.Max(0, cd.GetInt32())
+            : 0;
+        rule.Note = OptionalText(p, "note");
+
+        if (p.TryGetProperty("actions", out var acts) && acts.ValueKind == JsonValueKind.Array)
+        {
+            rule.Actions.Clear();
+            foreach (var item in acts.EnumerateArray())
+            {
+                var kind = OptionalText(item, "kind").Trim().ToLowerInvariant();
+                var text = OptionalText(item, "text").Trim();
+                if (kind == "notify" && text.Length > 0)
+                    rule.Actions.Add(new FlowAction { Kind = FlowActionKinds.Notify, Value = text });
+                else if (kind == "state" && text.Length > 0)
+                    rule.Actions.Add(new FlowAction
+                    {
+                        Kind = FlowActionKinds.SetState,
+                        Key = OptionalText(item, "key").Trim(),
+                        Value = text,
+                    });
+            }
+        }
+
+        await _map.SaveAsync();
+        Emit("data.changed", new { what = "flows" });
+        return new { ok = true, rule = DescribeFlowRule(rule) };
+    }
+
+    /// <summary><c>flows.delete</c>：删一条规则。</summary>
+    private async Task<object?> FlowsDeleteAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "flows.delete 需要 {id}。");
+        var map = _map.Map;
+        var removed = map.Flows.RemoveAll(rule => rule.Id == id);
+        if (removed == 0) throw new WebBridgeException("E_REJECTED", "没有这条规则了。");
+        await _map.SaveAsync();
+        Emit("data.changed", new { what = "flows" });
+        return new { ok = true, id };
+    }
+
+    // ==================== 心理状况 ====================
+
+    private MentalHealthService? Mental => Application.Current?.Handler?.MauiContext?.Services?
+        .GetService(typeof(MentalHealthService)) as MentalHealthService;
+
+    /// <summary><c>mental.list</c>：这个角色身上现在挂着的心理状况（含严重度与备注）。</summary>
+    private async Task<object?> MentalListAsync(JsonElement p)
+    {
+        var service = Mental ?? throw new WebBridgeException("E_BACKEND", "心理状况服务没有注册到 DI，读不了。");
+        var charId = OptionalText(p, "charId").Trim();
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "mental.list 需要 {charId}。");
+        var states = await service.ListAsync(charId);
+        return new
+        {
+            charId,
+            states = states.Select(state => new
+            {
+                id = state.Id,
+                name = service.Find(state.Id)?.Name ?? state.Id,
+                severity = state.Severity,
+                severityText = MentalHealthService.SeverityName(state.Severity),
+                stability = Math.Round(state.Stability, 2),
+                since = state.Since.ToString("o"),
+                note = state.Note,
+            }).ToList(),
+        };
+    }
+
+    /// <summary><c>mental.set</c>：把一条心理状况加到角色身上（或改它的严重度与备注）。</summary>
+    private async Task<object?> MentalSetAsync(JsonElement p)
+    {
+        var service = Mental ?? throw new WebBridgeException("E_BACKEND", "心理状况服务没有注册到 DI，写不了。");
+        var charId = OptionalText(p, "charId").Trim();
+        var idOrName = OptionalText(p, "condition").Trim();
+        if (charId.Length == 0 || idOrName.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "mental.set 需要 {charId, condition}。");
+        var severity = p.TryGetProperty("severity", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetInt32() : 1;
+        var (ok, message) = await service.SetAsync(charId, idOrName, Math.Clamp(severity, 1, 3), OptionalText(p, "note"));
+        if (!ok) throw new WebBridgeException("E_REJECTED", message);
+        Emit("data.changed", new { what = "characters" });
+        return new { ok = true, message };
+    }
+
+    /// <summary><c>mental.remove</c>：摘掉一条心理状况。</summary>
+    private async Task<object?> MentalRemoveAsync(JsonElement p)
+    {
+        var service = Mental ?? throw new WebBridgeException("E_BACKEND", "心理状况服务没有注册到 DI，写不了。");
+        var charId = OptionalText(p, "charId").Trim();
+        var idOrName = OptionalText(p, "condition").Trim();
+        if (charId.Length == 0 || idOrName.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "mental.remove 需要 {charId, condition}。");
+        if (!await service.RemoveAsync(charId, idOrName))
+            throw new WebBridgeException("E_REJECTED", "这个角色身上没有这一条。");
+        Emit("data.changed", new { what = "characters" });
+        return new { ok = true };
+    }
+
+    // ==================== 桌宠动画（PetStudio） ====================
+
+    private static object DescribePetPack(PetAnimationPack? pack)
+    {
+        if (pack is null) return new { exists = false, states = new List<object>() };
+        return new
+        {
+            exists = true,
+            states = pack.States.Select(state => new
+            {
+                id = state.Id,
+                name = state.Name,
+                frames = state.Frames.Count,
+                fps = Math.Round(state.Fps, 1),
+                complete = state.IsComplete,
+                previewUrl = state.Frames.Count == 0 ? "" : AssetUrl(state.Frames[0]),
+            }).ToList(),
+        };
+    }
+
+    /// <summary><c>pet.studio.state</c>：某个角色已经生成到哪一步（每个状态几帧、首帧预览）。</summary>
+    private async Task<object?> PetStudioStateAsync(JsonElement p)
+    {
+        var service = Application.Current?.Handler?.MauiContext?.Services?
+            .GetService(typeof(PetStudioService)) as PetStudioService
+            ?? throw new WebBridgeException("E_BACKEND", "桌宠工作室服务没有注册到 DI，读不了。");
+        var charId = OptionalText(p, "charId").Trim();
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "pet.studio.state 需要 {charId}。");
+        var pack = await service.LoadPackAsync(charId);
+        return new
+        {
+            charId,
+            cadence = service.PlanWalkCadence().ToString(),
+            pack = DescribePetPack(pack),
+        };
+    }
+
+    /// <summary>
+    /// <c>pet.studio.generate</c>：一串状态逐帧出图（要开画面生成，慢，按长超时发）。
+    /// 中途取消由 <c>pet.studio.cancel</c> 发信号，画好的帧会留下。
+    /// </summary>
+    private async Task<object?> PetStudioGenerateAsync(JsonElement p)
+    {
+        var service = Application.Current?.Handler?.MauiContext?.Services?
+            .GetService(typeof(PetStudioService)) as PetStudioService
+            ?? throw new WebBridgeException("E_BACKEND", "桌宠工作室服务没有注册到 DI，生成不了。");
+        var charId = OptionalText(p, "charId").Trim();
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "pet.studio.generate 需要 {charId}。");
+        _petCts?.Dispose();
+        _petCts = new CancellationTokenSource();
+        try
+        {
+            var result = await service.GenerateAsync(charId, null, _petCts.Token);
+            if (result.Cancelled)
+                return new { ok = false, cancelled = true, message = "已取消，但画好的帧都留在素材包里了。" };
+            if (!result.Success) throw new WebBridgeException("E_REJECTED", result.Message);
+            Emit("data.changed", new { what = "pet" });
+            return new { ok = true, cancelled = false, message = result.Message, frames = result.GeneratedFrames };
+        }
+        finally
+        {
+            _petCts?.Dispose();
+            _petCts = null;
+        }
+    }
+
+    /// <summary><c>pet.studio.cancel</c>：让正在跑的那一批停在两帧之间。</summary>
+    private object? PetStudioCancel()
+    {
+        var cts = _petCts;
+        if (cts is null || cts.IsCancellationRequested)
+            return new { ok = false, message = "现在没有在生成的桌宠动画。" };
+        cts.Cancel();
+        return new { ok = true, message = "正在取消…（会把手上这一帧画完再停）" };
     }
 
     // ==================== 地图生成器（检索 / 取片 / 导入 / 导出） ====================

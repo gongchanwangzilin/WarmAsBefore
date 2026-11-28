@@ -356,6 +356,85 @@ const handlers = {
     const line = params.kind === 'hug' ? 'TA 轻轻抱住了你，很温暖。' : 'TA 被摸了摸头，害羞地笑了。';
     return { ok: true, refused: false, kind: params.kind, line, reason: '摸头', affection: 630, gained: 20 };
   },
+  'flows.list': () => ({
+    rules: [
+      {
+        id: 'f1',
+        name: '天黑了开门口的灯',
+        enabled: true,
+        trigger: 'sun',
+        triggerKey: '',
+        triggerText: '太阳换档',
+        when: '现在 黑天',
+        then: '把「门口的灯」改成「开」',
+        actions: 1,
+        cooldown: 0,
+        note: '',
+      },
+      {
+        id: 'f2',
+        name: '回家先喊一声',
+        enabled: false,
+        trigger: 'scene_enter',
+        triggerKey: '',
+        triggerText: '进场景',
+        when: '只要触发',
+        then: '说一句：我回来了。',
+        actions: 1,
+        cooldown: 30,
+        note: '',
+      },
+    ],
+    triggers: [
+      { id: 'scene_enter', text: '进场景' },
+      { id: 'state_change', text: '状态变化' },
+      { id: 'tick', text: '定时' },
+      { id: 'manual', text: '手动' },
+      { id: 'sun', text: '太阳换档' },
+      { id: 'affection', text: '好感跨越' },
+      { id: 'ai_call', text: 'AI 说完话' },
+    ],
+  }),
+  'flows.run': (params: Params<'flows.run'>) => ({ ok: true, message: `跑了一遍「${params.nameOrId}」：动作执行完了，去场景里看结果。` }),
+  'flows.save': (params: Params<'flows.save'>) => ({
+    ok: true,
+    rule: {
+      id: params.id || 'f' + Date.now(),
+      name: params.name,
+      enabled: params.enabled ?? true,
+      trigger: params.trigger || 'manual',
+      triggerKey: params.triggerKey || '',
+      triggerText: '手动',
+      when: '只要触发',
+      then: '说一句：' + (params.actions?.[0]?.text ?? ''),
+      actions: params.actions?.length ?? 0,
+      cooldown: params.cooldown ?? 0,
+      note: params.note || '',
+    },
+  }),
+  'flows.delete': (params: Params<'flows.delete'>) => ({ ok: true, id: params.id }),
+  'mental.list': (params: Params<'mental.list'>) => ({
+    charId: params.charId,
+    states: [
+      { id: 'social_anxiety', name: '社交焦虑', severity: 2, severityText: '中度', stability: 0.4, since: new Date().toISOString(), note: '人多的场合会先退半步' },
+    ],
+  }),
+  'mental.set': () => ({ ok: true, message: '记下了：这条状况会进 TA 的人设。' }),
+  'mental.remove': () => ({ ok: true }),
+  'pet.studio.state': (params: Params<'pet.studio.state'>) => ({
+    charId: params.charId,
+    cadence: '6 帧 · 6 fps · 167 ms/帧',
+    pack: {
+      exists: true,
+      states: [
+        { id: 'normal', name: '普通', frames: 1, fps: 6, complete: true, previewUrl: '' },
+        { id: 'walk', name: '走动', frames: 6, fps: 6, complete: true, previewUrl: '' },
+        { id: 'jump', name: '跳跃', frames: 4, fps: 6, complete: false, previewUrl: '' },
+      ],
+    },
+  }),
+  'pet.studio.generate': () => ({ ok: true, cancelled: false, message: '桌宠素材包已就绪：11 个状态。', frames: 19 }),
+  'pet.studio.cancel': () => ({ ok: true, message: '正在取消…（会把手上这一帧画完再停）' }),
   'map.search': (params: Params<'map.search'>) => ({
     query: params.query,
     hits: [

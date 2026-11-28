@@ -178,6 +178,42 @@ export type SubProfileView =
       history: { at: string; reason: string; tone: string; notes: string[] }[];
     };
 
+/** 一条流程图规则（人话版的触发 / 条件 / 动作）。 */
+export type FlowRuleRow = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: string;
+  triggerKey: string;
+  triggerText: string;
+  when: string;
+  then: string;
+  actions: number;
+  cooldown: number;
+  note: string;
+};
+
+/** 角色身上挂着的一条心理状况。 */
+export type MentalStateRow = {
+  id: string;
+  name: string;
+  severity: number;
+  severityText: string;
+  stability: number;
+  since: string;
+  note: string;
+};
+
+/** 桌宠包里的一个状态。 */
+export type PetPackStateRow = {
+  id: string;
+  name: string;
+  frames: number;
+  fps: number;
+  complete: boolean;
+  previewUrl: string;
+};
+
 /** 地图检索的一条结果（前端把它原样送回 map.build / map.adopt，宿主不存悬空状态）。 */
 export type MapHitRow = {
   name: string;
@@ -847,6 +883,40 @@ export type Requests = {
       }[];
     };
   };
+  /** 流程图规则：列、试跑、存、删。 */
+  'flows.list': { params: Record<string, never>; result: { rules: FlowRuleRow[]; triggers: { id: string; text: string }[] } };
+  'flows.run': { params: { nameOrId: string }; result: { ok: boolean; message: string } };
+  'flows.save': {
+    params: {
+      id?: string;
+      name: string;
+      enabled?: boolean;
+      trigger?: string;
+      triggerKey?: string;
+      cooldown?: number;
+      note?: string;
+      actions?: { kind: 'notify' | 'state'; text: string; key?: string }[];
+    };
+    result: { ok: boolean; rule: FlowRuleRow };
+  };
+  'flows.delete': { params: { id: string }; result: { ok: boolean; id: string } };
+  /** 心理状况：列、加/改、摘掉。 */
+  'mental.list': { params: { charId: string }; result: { charId: string; states: MentalStateRow[] } };
+  'mental.set': {
+    params: { charId: string; condition: string; severity?: number; note?: string };
+    result: { ok: boolean; message: string };
+  };
+  'mental.remove': { params: { charId: string; condition: string }; result: { ok: boolean } };
+  /** 桌宠动画：读包状态、生成整套、取消。 */
+  'pet.studio.state': {
+    params: { charId: string };
+    result: { charId: string; cadence: string; pack: { exists: boolean; states: PetPackStateRow[] } };
+  };
+  'pet.studio.generate': {
+    params: { charId: string };
+    result: { ok: boolean; cancelled: boolean; message: string; frames?: number };
+  };
+  'pet.studio.cancel': { params: Record<string, never>; result: { ok: boolean; message: string } };
   /** 地图生成器：检索一片地方、数它的道路与建筑、落地成这一局的地图、JSON 导入导出、补背景。 */
   'map.search': { params: { query: string }; result: { query: string; hits: MapHitRow[]; note: string; message: string } };
   'map.amapKey.set': { params: { key: string }; result: { ok: boolean; hasKey: boolean; message: string } };
