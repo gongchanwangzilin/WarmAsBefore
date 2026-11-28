@@ -48,12 +48,27 @@ export function MapCreate({ bridge, back }: ScreenProps) {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [amapKey, setAmapKey] = useState('');
+  // 建之前先看清「现在这张图是谁、人站在哪」——这两个读不出来也要说，不能装作没有地图。
+  const [here, setHere] = useState<{ map: string; scene: string } | null>(null);
+  const [mapError, setMapError] = useState('');
 
   useEffect(() => {
+    let alive = true;
     void bridge
       .request('map.state', {})
-      .then(() => undefined)
-      .catch(() => undefined);
+      .then((state) => {
+        if (!alive) return;
+        const scene = state.locations
+          .flatMap((place) => place.scenes)
+          .find((row) => row.id === state.currentSceneId);
+        setHere({ map: state.name, scene: scene?.name ?? '' });
+      })
+      .catch((cause: unknown) => {
+        if (alive) setMapError(`当前地图读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      });
+    return () => {
+      alive = false;
+    };
   }, [bridge]);
 
   const run = useCallback(
@@ -122,6 +137,13 @@ export function MapCreate({ bridge, back }: ScreenProps) {
       <PageHeader title="创建地图" subtitle="输入城市、区县、街道，或者直接填经纬度（例：120.15,30.27）。" onBack={back} />
 
       <div className="screen" style={{ maxWidth: 920, gap: 'var(--w-space-4)' }}>
+        {mapError ? (
+          <p style={{ margin: 0, fontSize: 'var(--w-size-caption)', color: 'var(--w-signal)', lineHeight: 1.6 }}>{mapError}</p>
+        ) : here ? (
+          <p style={{ margin: 0, fontSize: 'var(--w-size-caption)', color: 'var(--w-ink-muted)', lineHeight: 1.6 }}>
+            {`现在这张图：${here.map || '没有名字'}${here.scene ? ` · 人站在 ${here.scene}` : ' · 还没有定下站在哪'}`}
+          </p>
+        ) : null}
         <Section>① 找地方</Section>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)' }}>
           <div style={{ display: 'flex', gap: 'var(--w-space-2)', alignItems: 'center' }}>

@@ -43,6 +43,9 @@ export function Save({ bridge, navigate, back }: ScreenProps) {
   const [busyId, setBusyId] = useState('');
   const [note, setNote] = useState('');
   // 存档图标：按角色名对上花名册里的头像；没有头像就退回首字方块。
+  /** 角色 id → 头像与真名：存档里存的是 id（State.CharacterId），列表上要写人话。 */
+  const [people, setPeople] = useState<Record<string, string>>({});
+  const nameOf = (id: string) => people[id] || id;
   const [avatars, setAvatars] = useState<Record<string, string>>({});
 
   /** 导入一个资料包：宿主弹系统选择框，按内容判断是角色 / 存档 / 插件 / 素材。 */
@@ -90,7 +93,7 @@ export function Save({ bridge, navigate, back }: ScreenProps) {
         setSlots(
           rows.map((row: SaveRow) => ({
             id: row.id,
-            label: row.label || row.character || '没有名字的一档',
+            label: row.label || '没有名字的一档',
             character: row.character,
             scene: row.scene,
             savedAt: stamp(row.savedAt),
@@ -109,11 +112,19 @@ export function Save({ bridge, navigate, back }: ScreenProps) {
       .request('characters.list', {})
       .then(({ characters }) => {
         if (dropped) return;
+        setPeople(Object.fromEntries(characters.map((c) => [c.id, c.nickname || c.name])));
         setAvatars(
-          Object.fromEntries(characters.filter((c: { avatarUrl: string }) => c.avatarUrl).map((c: { name: string; avatarUrl: string }) => [c.name, c.avatarUrl])),
+          Object.fromEntries(
+            characters
+              .filter((c) => c.avatarUrl)
+              .map((c) => [c.id, c.avatarUrl]),
+          ),
         );
       })
-      .catch(() => undefined);
+      .catch((cause: unknown) => {
+        // 读不到名册只影响头像与称呼，照实说，不拿 id 当人名糊过去。
+        if (!dropped) setLoadError(`角色名册读不出来，下面这一列只有 id：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      });
     const off = bridge.onEvent('data.changed', () => void read());
     return () => {
       dropped = true;
@@ -243,7 +254,7 @@ export function Save({ bridge, navigate, back }: ScreenProps) {
                     {avatars[slot.character] ? (
                       <img src={avatars[slot.character]} alt="" />
                     ) : (
-                      slot.character.slice(0, 1) || '档'
+                      nameOf(slot.character).slice(0, 1) || '档'
                     )}
                   </span>
                   <div className="sc-slot__text">
@@ -256,7 +267,7 @@ export function Save({ bridge, navigate, back }: ScreenProps) {
                       ) : null}
                     </span>
                     <span className="sc-slot__desc">
-                      <b style={{ fontWeight: 600, color: 'var(--w-ink-body)' }}>{slot.character}</b>
+                      <b style={{ fontWeight: 600, color: 'var(--w-ink-body)' }}>{nameOf(slot.character)}</b>
                       {' · '}
                       {slot.scene}
                       {' · '}

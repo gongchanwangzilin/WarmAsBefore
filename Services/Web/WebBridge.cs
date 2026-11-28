@@ -583,7 +583,7 @@ public sealed class WebBridge
         catch (Exception ex)
         {
             App.WriteLog("WebBridge.SaveSummary -> " + ex.Message);
-            return null;
+            throw new WebBridgeException("E_BACKEND", "存档摘要读不出来：" + ex.Message);
         }
     }
 
@@ -2155,7 +2155,7 @@ public sealed class WebBridge
         catch (Exception ex)
         {
             App.WriteLog("WebBridge.PluginsList -> " + ex.Message);
-            return new { plugins = Array.Empty<object>() };
+            throw new WebBridgeException("E_BACKEND", "插件列表读不出来：" + ex.Message);
         }
     }
 
@@ -2181,7 +2181,7 @@ public sealed class WebBridge
         catch (Exception ex)
         {
             App.WriteLog("WebBridge.WorldbookList -> " + ex.Message);
-            return new { worlds = Array.Empty<object>() };
+            throw new WebBridgeException("E_BACKEND", "世界书列表读不出来：" + ex.Message);
         }
     }
 
@@ -2201,7 +2201,7 @@ public sealed class WebBridge
         catch (Exception ex)
         {
             App.WriteLog("WebBridge.MemoryTags -> " + ex.Message);
-            return new { tags = Array.Empty<object>() };
+            throw new WebBridgeException("E_BACKEND", "标签表读不出来：" + ex.Message);
         }
     }
 
@@ -2231,7 +2231,7 @@ public sealed class WebBridge
         catch (Exception ex)
         {
             App.WriteLog("WebBridge.ShowcasesList -> " + ex.Message);
-            return new { showcases = Array.Empty<object>() };
+            throw new WebBridgeException("E_BACKEND", "展示案列表读不出来：" + ex.Message);
         }
     }
 
@@ -2316,7 +2316,7 @@ public sealed class WebBridge
         catch (Exception ex)
         {
             App.WriteLog("WebBridge.NovelsList -> " + ex.Message);
-            return new { novels = Array.Empty<object>() };
+            throw new WebBridgeException("E_BACKEND", "平行宇宙列表读不出来：" + ex.Message);
         }
     }
 
@@ -3018,12 +3018,9 @@ public sealed class WebBridge
             throw new WebBridgeException("E_REJECTED", "从这里走不到那一页：先把两处用连线接起来。");
 
         var seconds = _map.RouteSeconds(route);
-        _ = Task.Run(async () =>
-        {
-            try { await _map.WalkRouteAsync(route); }
-            catch (Exception ex) { App.WriteLog("WebBridge.map.travel -> " + ex.Message); }
-        });
-        return new { ok = true, route = route.Select(n => n.Id).ToList(), seconds };
+        // 走完再回话：半路走不动了，调用方要能看见那句原话，而不是收一句「ok」。
+        await _map.WalkRouteAsync(route);
+        return new { ok = true, route = route.Select(n => n.Id).ToList(), seconds, message = _map.RouteTimeText(route) };
     }
 
     // ==================== 通用：打开链接 / 导入资料包 / 备份存档 ====================
@@ -3305,7 +3302,7 @@ public sealed class WebBridge
         catch (Exception ex)
         {
             App.WriteLog("WebBridge.SavesList -> " + ex.Message);
-            return new { slots = Array.Empty<object>() };
+            throw new WebBridgeException("E_BACKEND", "存档列表读不出来：" + ex.Message);
         }
     }
 

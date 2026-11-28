@@ -19,8 +19,9 @@ import './main.css';
  * 右上小地图 / 底部 Galgame 面板），切到聊天模式后右栏换成对话与快捷动作。
  * 覆盖层（菜单、组件配置、礼物箱、未标定闸门）按源码结构一并搬进本页。
  *
- * 后端目前没有读游戏状态的 method，所以这里的读数是 MainGameViewModel 的出厂值
- * （好感 300、信任 30、精力 100、余额 1000），角色名与地点取本仓库 mock 存档的占位值。
+ * 读数全部来自宿主：存档列表给地点与角色名，角色表给好感 / 信任 / 精力 / 情绪，
+ * 商店目录给余额。任何一条读失败都不许拿出厂值顶上去 —— 那一栏显示「—」，
+ * 并在舞台下方写明是哪一条读不出来，让人知道现在看到的是缺口而不是真数据。
  */
 
 type Slot = 'top' | 'left';
@@ -73,11 +74,11 @@ const MENU_ROWS: { id: string; label: string; to?: string; disabled?: boolean; t
   { id: 'title', label: '回标题', to: '/', tone: 'danger' },
 ];
 
-/** 后端没有回话时的兜底（源码出厂值）；有真数据时下面那个 hook 会把它换掉。 */
-const FALLBACK_NAME = 'TA';
-const FALLBACK_LOCATION = '还没有进入存档';
-
 const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六'];
+
+/** 宿主的错原话就在 message 里，别的形状也认。 */
+const textOf = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '宿主没有说明原因';
 
 function dateLabel(now: Date): string {
   return `${now.getMonth() + 1}月${now.getDate()}日 周${WEEK_CN[now.getDay()]}`;
@@ -87,7 +88,19 @@ function timeLabel(now: Date): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
-type Live = { who: string; where: string; affection: number; trust: number; energy: number; mood: string; sprite: string; spriteCount: number };
+type Live = {
+  who: string;
+  where: string;
+  affection: number | null;
+  trust: number | null;
+  energy: number | null;
+  coins: number | null;
+  mood: string;
+  sprite: string;
+  spriteCount: number;
+  /** 读失败的那几条的原话；空串表示这次读是全的。 */
+  readError: string;
+};
 
 const AFFECTION_LEVELS = ['初识', '熟悉', '亲近', '知心', '相守'];
 const levelOf = (points: number) => AFFECTION_LEVELS[Math.min(AFFECTION_LEVELS.length - 1, Math.floor(points / 100))];
@@ -98,39 +111,52 @@ const levelOf = (points: number) => AFFECTION_LEVELS[Math.min(AFFECTION_LEVELS.l
  */
 function useLive(bridge: ScreenProps['bridge']): Live {
   const [live, setLive] = useState<Live>({
-    who: FALLBACK_NAME,
-    where: FALLBACK_LOCATION,
-    affection: 300,
-    trust: 30,
-    energy: 100,
-    mood: '平静',
+    who: '',
+    where: '',
+    affection: null,
+    trust: null,
+    energy: null,
+    coins: null,
+    mood: '',
     sprite: '',
     spriteCount: 0,
+    readError: '',
   });
 
   useEffect(() => {
     let dropped = false;
     const read = async () => {
-      const [saves, people] = await Promise.allSettled([
+      const [saves, people, catalog] = await Promise.allSettled([
         bridge.request('saves.list', {}),
         bridge.request('characters.list', {}),
+        bridge.request('shop.catalog', {}),
       ]);
       if (dropped) return;
       const slot: SaveRow | null = saves.status === 'fulfilled' ? (saves.value.slots[0] ?? null) : null;
+      // 存档里存的是角色 id（SaveManager 写 State.CharacterId）；老档可能落的是名字，两种都认。
       const profile: CharacterRow | null =
         people.status === 'fulfilled'
-          ? (people.value.characters.find((c) => c.name === slot?.character) ?? people.value.characters[0] ?? null)
+          ? (people.value.characters.find((c) => c.id === slot?.character) ??
+            people.value.characters.find((c) => c.name === slot?.character) ??
+            (slot ? null : (people.value.characters[0] ?? null)))
           : null;
-      if (!slot && !profile) return;
       setLive({
-        who: profile?.name || slot?.character || FALLBACK_NAME,
-        where: slot?.scene || FALLBACK_LOCATION,
-        affection: profile?.affection ?? 300,
-        trust: profile?.trust ?? 30,
-        energy: profile?.energy ?? 100,
-        mood: profile?.mood || '平静',
+        who: profile?.name || slot?.character || '',
+        where: slot?.scene || '',
+        affection: profile?.affection ?? null,
+        trust: profile?.trust ?? null,
+        energy: profile?.energy ?? null,
+        coins: catalog.status === 'fulfilled' ? catalog.value.coins : null,
+        mood: profile?.mood || '',
         sprite: profile?.currentSpriteUrl ?? '',
         spriteCount: profile?.spriteCount ?? 0,
+        readError: [
+          saves.status === 'rejected' ? `存档列表读不出来：${textOf(saves.reason)}` : '',
+          people.status === 'rejected' ? `角色表读不出来：${textOf(people.reason)}` : '',
+          catalog.status === 'rejected' ? `钱包读不出来：${textOf(catalog.reason)}` : '',
+        ]
+          .filter(Boolean)
+          .join('；'),
       });
     };
     void read();
@@ -144,6 +170,48 @@ function useLive(bridge: ScreenProps['bridge']): Live {
   return live;
 }
 
+/** 小地图的「附近」与上下地点键：都从 map.state 的连线真读，读不出来就写读不出来。 */
+type Nearby = { name: string; current: string; places: { id: string; name: string }[]; error: string };
+
+function useNearby(bridge: ScreenProps['bridge']): Nearby {
+  const [near, setNear] = useState<Nearby>({ name: '', current: '', places: [], error: '' });
+
+  useEffect(() => {
+    let dropped = false;
+    const read = async () => {
+      try {
+        const state = await bridge.request('map.state', {});
+        if (dropped) return;
+        const nameOf = (id: string): string => {
+          const owner = state.locations.find((l) => l.id === id || l.scenes.some((sc) => sc.id === id));
+          return owner ? owner.name : '';
+        };
+        const places: { id: string; name: string }[] = [];
+        for (const edge of state.edges) {
+          const other = edge.a === state.currentSceneId ? edge.b : edge.b === state.currentSceneId ? edge.a : '';
+          if (!other || other === state.currentSceneId) continue;
+          const name = nameOf(other);
+          if (!name || places.some((place) => place.name === name)) continue;
+          places.push({ id: other, name });
+        }
+        setNear({ name: state.name, current: state.currentSceneId, places, error: '' });
+      } catch (cause: unknown) {
+        if (!dropped) setNear({ name: '', current: '', places: [], error: `地图读不出来：${textOf(cause)}` });
+      }
+    };
+    void read();
+    const offData = bridge.onEvent('data.changed', () => void read());
+    const offMap = bridge.onEvent('map.changed', () => void read());
+    return () => {
+      dropped = true;
+      offData();
+      offMap();
+    };
+  }, [bridge]);
+
+  return near;
+}
+
 /** 读数的两层：数值与单位分开排，单位小一号（DESIGN-ENTRY 第四节）。 */
 type Readout = { value: string; unit?: string };
 
@@ -155,19 +223,22 @@ function widgetValue(id: string, day: string, clock: string, live: Live): Readou
     case 'date':
       return { value: day };
     case 'weather':
-      return { value: '晴朗' };
+      // 宿主只有立绘天气特效（appearance.weatherKind），没有真实天气预报，不编。
+      return { value: '—' };
     case 'location':
-      return { value: live.where };
+      return { value: live.where || '—' };
     case 'affection':
-      return { value: `Lv.${Math.min(5, Math.floor(live.affection / 100) + 1)} · ${levelOf(live.affection)}` };
+      return live.affection === null
+        ? { value: '—' }
+        : { value: `Lv.${Math.min(5, Math.floor(live.affection / 100) + 1)} · ${levelOf(live.affection)}` };
     case 'trust':
-      return { value: `${live.trust}`, unit: '/100' };
+      return live.trust === null ? { value: '—' } : { value: `${live.trust}`, unit: '/100' };
     case 'energy':
-      return { value: `${live.energy}`, unit: '%' };
+      return live.energy === null ? { value: '—' } : { value: `${live.energy}`, unit: '%' };
     case 'balance':
-      return { value: '¤ 1000' };
+      return live.coins === null ? { value: '—' } : { value: `¤ ${live.coins}` };
     case 'mood':
-      return { value: live.mood };
+      return { value: live.mood || '—' };
     default:
       return { value: '' };
   }
@@ -190,13 +261,30 @@ type ChatMsg = { id: string; mine: boolean; text: string };
 
 export function Main({ bridge, navigate }: ScreenProps) {
   const live = useLive(bridge);
+  const near = useNearby(bridge);
   const run = useRun(bridge);
   const openPhone = () => void openInWindow(bridge, '/phone', '手机', { width: 420, height: 860 }, () => navigate('/phone'));
+  // 走进另一页场景：寻路与实际行走都在宿主，这里只报「走多远」或它拒绝的原话。
+  const goPlace = async (place: { id: string; name: string } | undefined) => {
+    if (!place) return;
+    setWalking(place.id);
+    setWalkNote('');
+    try {
+      const result = await bridge.request('map.travel', { id: place.id });
+      setWalkNote(result.message || `正在走过去：${place.name}，约 ${Math.round(result.seconds)} 秒。`);
+    } catch (cause: unknown) {
+      setWalkNote(`走不过去：${textOf(cause)}`);
+    } finally {
+      setWalking(null);
+    }
+  };
   const now = new Date();
   const day = dateLabel(now);
   const clock = timeLabel(now);
 
   const [touching, setTouching] = useState<'headpat' | 'hug' | 'kiss' | null>(null);
+  const [walking, setWalking] = useState<string | null>(null);
+  const [walkNote, setWalkNote] = useState('');
   const [widgets, setWidgets] = useState<WidgetRow[]>(WIDGETS);
   const [buttons, setButtons] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(TOP_BUTTONS.map((b) => [b.id, true])),
@@ -408,10 +496,24 @@ export function Main({ bridge, navigate }: ScreenProps) {
         <section className="mg__stage">
           <span className="mg__stage-dim" aria-hidden="true" />
 
-          <button type="button" className="mg__nav mg__nav--prev" disabled aria-label="上一个地点">
+          <button
+            type="button"
+            className="mg__nav mg__nav--prev"
+            disabled={near.places.length === 0 || walking !== null}
+            aria-label="上一个地点"
+            title={near.places.length ? `走到 ${near.places[near.places.length - 1].name}` : near.error || '这里没有连出去的地点'}
+            onClick={() => void goPlace(near.places[near.places.length - 1])}
+          >
             ◀
           </button>
-          <button type="button" className="mg__nav mg__nav--next" disabled aria-label="下一个地点">
+          <button
+            type="button"
+            className="mg__nav mg__nav--next"
+            disabled={near.places.length === 0 || walking !== null}
+            aria-label="下一个地点"
+            title={near.places.length ? `走到 ${near.places[0].name}` : near.error || '这里没有连出去的地点'}
+            onClick={() => void goPlace(near.places[0])}
+          >
             ▶
           </button>
 
@@ -429,7 +531,23 @@ export function Main({ bridge, navigate }: ScreenProps) {
                 </div>
                 <div className="mg__mm-canvas" aria-hidden="true" />
                 <div className="mg__mm-list">
-                  <span className="mg__mm-empty">附近没别的地方</span>
+                  {near.error ? (
+                    <span className="mg__mm-empty">{near.error}</span>
+                  ) : near.places.length === 0 ? (
+                    <span className="mg__mm-empty">这张地图上，这里还没有连出去的地点。</span>
+                  ) : (
+                    near.places.map((place) => (
+                      <button
+                        key={place.id}
+                        type="button"
+                        className="m-btn m-btn--sm"
+                        disabled={walking !== null}
+                        onClick={() => void goPlace(place)}
+                      >
+                        {walking === place.id ? `走过去… ${place.name}` : place.name}
+                      </button>
+                    ))
+                  )}
                 </div>
                 <button type="button" className="m-btn m-btn--sm m-btn--block" onClick={() => navigate('/map')}>
                   打开大地图
@@ -467,6 +585,9 @@ export function Main({ bridge, navigate }: ScreenProps) {
               ) : null}
             </div>
           )}
+
+          {live.readError ? <p className="mg__send-hint">{live.readError}</p> : null}
+          {walkNote ? <p className="mg__send-hint">{walkNote}</p> : null}
 
           {chatMode ? null : (
             <Glass as="section" tone="bar" radius={20} className="mg__gal">
@@ -574,7 +695,7 @@ export function Main({ bridge, navigate }: ScreenProps) {
                   className="m-btn"
                   onClick={() => void touch('kiss')}
                   disabled={touching !== null}
-                  title={live.affection < 400 ? '好感 40% 以上才会接住这一个' : undefined}
+                  title={live.affection !== null && live.affection < 400 ? '好感 40% 以上才会接住这一个' : undefined}
                 >
                   {touching === 'kiss' ? '亲吻…' : '亲吻'}
                 </button>

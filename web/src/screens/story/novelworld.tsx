@@ -28,12 +28,15 @@ function welcomeOf(novel: NovelRow): string {
 /**
  * 平行宇宙对话：NovelWorldPage.xaml。
  * 从 ?id= 取一部小说（没有对应 id 就用第一部），页头是它的书名与世界角色，
- * 开场气泡是它自己的欢迎语；回复本身没有接口，发出去的那句后面跟源码里那句沉默。
+ * 开场气泡是它自己的欢迎语。回复本身还没有接口：发出去的话会留在气泡里，
+ * 但下面明写「没有人会接这句」，不编一句世界沉默的假台词。
  */
 export function Novelworld({ bridge, query, back }: ScreenProps) {
   const [novels, setNovels] = useState<NovelRow[]>([]);
   const [messages, setMessages] = useState<NovelMessageRow[]>([]);
   const [input, setInput] = useState('');
+  const [readError, setReadError] = useState('');
+  const [sendNote, setSendNote] = useState('');
   const id = query.get('id');
 
   useEffect(() => {
@@ -52,7 +55,10 @@ export function Novelworld({ bridge, query, back }: ScreenProps) {
           })),
         );
       })
-      .catch(() => undefined);
+      .catch((cause: unknown) => {
+        if (!alive) return;
+        setReadError(`平行宇宙列表读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      });
     return () => {
       alive = false;
     };
@@ -72,7 +78,8 @@ export function Novelworld({ bridge, query, back }: ScreenProps) {
     const text = input;
     if (!text.trim()) return;
     setInput('');
-    setMessages((list) => [...list, { text, mine: true }, { text: '（世界短暂沉默了一下…）', mine: false }]);
+    setMessages((list) => [...list, { text, mine: true }]);
+    setSendNote('这一部还没有接上回复接口：这句话留在气泡里，宿主那边没有人接。');
   };
 
   return (
@@ -80,6 +87,12 @@ export function Novelworld({ bridge, query, back }: ScreenProps) {
       <PageHeader title={novel?.title ?? '平行宇宙'} subtitle={worldLabel || undefined} onBack={back} />
 
       <div className="screen" style={{ maxWidth: 960 }}>
+        {readError ? (
+          <p style={{ margin: 0, fontSize: 'var(--w-size-caption)', color: 'var(--w-signal)', lineHeight: 1.6 }}>{readError}</p>
+        ) : null}
+        {sendNote ? (
+          <p style={{ margin: 0, fontSize: 'var(--w-size-caption)', color: 'var(--w-ink-muted)', lineHeight: 1.6 }}>{sendNote}</p>
+        ) : null}
         {novel ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {novel.summary.trim() ? (

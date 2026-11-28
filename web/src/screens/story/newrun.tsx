@@ -49,7 +49,10 @@ function EditRun({ bridge, back }: { bridge: ScreenProps['bridge']; back: Screen
         if (!alive) return;
         setWorlds(rows.map((row) => ({ id: row.id, title: row.title, description: row.description, characters: row.characters })));
       })
-      .catch(() => undefined);
+      .catch((cause: unknown) => {
+        if (!alive) return;
+        setStatus(`世界书列表读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      });
     return () => {
       alive = false;
     };
@@ -158,14 +161,20 @@ function NewRunWizard({ bridge, query, navigate, back }: ScreenProps) {
         const hit = characters.find((row) => row.id === character);
         setCharName(hit?.nickname || hit?.name || '');
       })
-      .catch(() => undefined);
+      .catch((cause: unknown) => {
+        if (!alive) return;
+        setStatus(`角色表读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      });
     void bridge
       .request('worldbook.list', {})
       .then(({ worlds: rows }) => {
         if (!alive) return;
         setWorlds(rows.map((row) => ({ id: row.id, title: row.title, description: row.description, characters: row.characters })));
       })
-      .catch(() => undefined)
+      .catch((cause: unknown) => {
+        if (!alive) return;
+        setStatus(`世界书列表读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      })
       .finally(() => {
         if (alive) setWorldsRead(true);
       });

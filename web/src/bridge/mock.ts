@@ -214,11 +214,58 @@ const MOCK_CHARACTERS = [
     affection: 620,
     trust: 540,
     energy: 78,
+    security: 640,
+    mood: '平静',
+  },
+];
+
+/** 假后端没有装任何模型：照实回空表，提示条才会说「还没配置任何模型」。 */
+const MOCK_PROVIDERS: {
+  name: string;
+  endpoint: string;
+  enabled: boolean;
+  models: { model: string; label: string; enabled: boolean; contextWindow: number; tools: boolean; json: boolean; vision: boolean }[];
+}[] = [];
+
+/** 假后端里只有一部演示用的小说，用来验平行宇宙那一页的版式。 */
+const MOCK_NOVELS = [
+  {
+    id: 'novel-demo',
+    title: '桂花巷的第六年',
+    summary: '一九九八年的秋天，你们在巷口那棵桂花树下第一次说话。',
+    characters: ['沈砚', '你'],
+    branches: 1,
+    importedAt: '2026-11-20T09:00:00.000Z',
+  },
+];
+
+/** 假存档：一份，主角是上面那位，地点取假地图里的书房，主界面的读数就都有来源。 */
+const MOCK_SAVES = [
+  {
+    id: 'demo-save',
+    label: '在一起的第二天',
+    character: 'demo',
+    scene: '书房',
+    savedAt: '2026-11-26T14:41:00.000Z',
+    minutes: 147,
+    world: '温暖世界',
+    branch: '主线',
+    historyNote: '',
   },
 ];
 
 const handlers = {
   'characters.list': () => ({ characters: MOCK_CHARACTERS.map((row) => ({ ...row })) }),
+  'saves.list': () => ({ slots: MOCK_SAVES.map((row) => ({ ...row })) }),
+  'novels.list': () => ({ novels: MOCK_NOVELS.map((row) => ({ ...row, characters: [...row.characters] })) }),
+  'ai.providers': () => ({ providers: MOCK_PROVIDERS.map((row) => ({ ...row, models: row.models.map((m) => ({ ...m })) })) }),
+  // 假后端没有对话存档：照实回一张空表，主界面那句「这一局还没有说过话」才是真的。
+  'chat.history': (params: Params<'chat.history'>) => ({
+    characterId: params.characterId ?? 'demo',
+    messages: [],
+    hasMore: false,
+    nextBefore: null,
+  }),
   'memory.graph': () => ({
     charId: 'demo',
     canvas: { width: 900, height: 600 },

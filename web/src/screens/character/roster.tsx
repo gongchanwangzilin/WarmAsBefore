@@ -24,6 +24,8 @@ type RosterItem = {
   description: string;
   /** 这个角色进过几份存档（「在 N 份存档里」/「还没进过存档」） */
   saveCount: number;
+  /** 存档表读不到时这一格是「不知道」，不是 0。 */
+  savesKnown: boolean;
   /** 立绘格数（SPRITES 那一格） */
   cellCount: number;
   /** 好感点数（0–1000，角色库只给一瞥：等级用大字） */
@@ -45,6 +47,8 @@ export function Roster({ bridge, navigate, back }: ScreenProps) {
   const [items, setItems] = useState<RosterItem[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [status, setStatus] = useState('');
+  /** 读接口自己那点麻烦：与操作结果分开，重读时不会把「已导出」冲掉。 */
+  const [readNote, setReadNote] = useState('');
   const [busyId, setBusyId] = useState('');
 
   // 真的花名册：CharacterLibrary.ListAsync()。没有角色就留空，走源码的空态。
@@ -52,11 +56,15 @@ export function Roster({ bridge, navigate, back }: ScreenProps) {
     let dropped = false;
     const read = async () => {
       try {
-        const [{ characters }, saves] = await Promise.all([
-          bridge.request('characters.list', {}),
-          bridge.request('saves.list', {}).catch(() => null),
-        ]);
+        let saves: Awaited<ReturnType<typeof bridge.request<'saves.list'>>> | null = null;
+        let savesIssue = '';
+        const [roster, slots] = await Promise.allSettled([bridge.request('characters.list', {}), bridge.request('saves.list', {})]);
+        if (slots.status === 'fulfilled') saves = slots.value;
+        else savesIssue = `存档表读不出来，这里暂时数不出谁进过存档：${slots.reason instanceof Error ? slots.reason.message : '宿主没有说明原因'}`;
+        if (roster.status === 'rejected') throw roster.reason;
+        const { characters } = roster.value;
         if (dropped) return;
+        setReadNote(savesIssue);
         // 「在 N 份存档里」按存档表里的角色 id 数（SaveSlot.Character 存的就是 id）：读不到存档表时整格退回「还没进过存档」，不编数。
         const perId = new Map<string, number>();
         for (const row of saves?.slots ?? []) {
@@ -70,6 +78,7 @@ export function Roster({ bridge, navigate, back }: ScreenProps) {
             personality: c.catchphrase || c.gender || '',
             description: '',
             saveCount: perId.get(c.id) ?? 0,
+            savesKnown: saves !== null,
             cellCount: c.spriteCount ?? 0,
             affection: c.affection,
             avatarUrl: c.avatarUrl || '',
@@ -77,8 +86,9 @@ export function Roster({ bridge, navigate, back }: ScreenProps) {
           })),
         );
         setSelectedId((prev) => (characters.some((c: CharacterRow) => c.id === prev) ? prev : characters[0]?.id ?? ''));
-      } catch {
-        /* 老宿主没有这个方法：名册留空，走源码的空态 */
+      } catch (cause: unknown) {
+        if (dropped) return;
+        setReadNote(`名册读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
       }
     };
     void read();
@@ -114,7 +124,9 @@ export function Roster({ bridge, navigate, back }: ScreenProps) {
   const remove = (item: RosterItem) => {
     if (busyId) return;
     const warn =
-      item.saveCount > 0
+      !item.savesKnown
+        ? ''
+        : item.saveCount > 0
         ? `\n\n有 ${item.saveCount} 份存档把它当作主角：删除后那些存档里这个人的设定与立绘都会消失，进度回不来。`
         : '';
     if (!window.confirm(`删除「${item.name}」的角色资料与立绘？这个操作不可恢复。${warn}`)) return;
@@ -309,6 +321,11 @@ export function Roster({ bridge, navigate, back }: ScreenProps) {
 
               <div style={{ flex: 'none', background: 'var(--w-surface-tint)', padding: 'var(--w-space-2) var(--w-pad-card)' }}>
                 <Caption>点一行看右边的预览；改设定再进 TA 的工作室。</Caption>
+                {readNote ? (
+                  <p style={{ margin: '2px 0 0', fontSize: 'var(--w-size-caption)', color: 'var(--w-signal)', lineHeight: 1.5, wordBreak: 'break-word' }}>
+                    {readNote}
+                  </p>
+                ) : null}
                 {status ? (
                   <p
                     style={{
@@ -420,7 +437,11 @@ export function Roster({ bridge, navigate, back }: ScreenProps) {
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {selected.saveCount > 0 ? `在 ${selected.saveCount} 份存档里` : '还没进过存档'}
+                        {!selected.savesKnown
+                          ? '存档表读不出来，数不了'
+                          : selected.saveCount > 0
+                            ? `在 ${selected.saveCount} 份存档里`
+                            : '还没进过存档'}
                       </span>
                     </div>
 
@@ -447,7 +468,7 @@ export function Roster({ bridge, navigate, back }: ScreenProps) {
                       <i style={{ background: 'var(--w-hairline)' }} />
                       <Reading eyebrow="SPRITES" value={String(selected.cellCount)} note="张立绘" />
                       <i style={{ background: 'var(--w-hairline)' }} />
-                      <Reading eyebrow="SAVES" value={String(selected.saveCount)} note="个存档" />
+                      <Reading eyebrow="SAVES" value={selected.savesKnown ? String(selected.saveCount) : '—'} note="个存档" />
                     </div>
 
                     {/* 主行动是页头那颗「新建角色」：这里的是这一栏的收尾动作，实底不再重复。

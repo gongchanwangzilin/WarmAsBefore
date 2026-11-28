@@ -68,6 +68,7 @@ function ValueLine({ label, value }: { label: string; value: string }) {
 export function AiModels({ bridge, navigate, back }: ScreenProps) {
   const [providers, setProviders] = useState<ProviderRow[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [failure, setFailure] = useState('');
 
   useEffect(() => {
     let dropped = false;
@@ -93,7 +94,10 @@ export function AiModels({ bridge, navigate, back }: ScreenProps) {
           })),
         );
       })
-      .catch(() => undefined);
+      .catch((cause: unknown) => {
+        if (dropped) return;
+        setFailure(`厂商与模型列表读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      });
     return () => {
       dropped = true;
     };
@@ -240,7 +244,11 @@ export function AiModels({ bridge, navigate, back }: ScreenProps) {
           </Card>
         ))}
 
-        {providers.length === 0 ? (
+        {failure ? (
+          <Card title="读不出来">
+            <p style={{ margin: 0, fontSize: 'var(--w-size-small)', color: 'var(--w-signal)', lineHeight: 1.6 }}>{failure}</p>
+          </Card>
+        ) : providers.length === 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 'var(--w-space-2)' }}>
             <Empty
               title="还没有厂商"

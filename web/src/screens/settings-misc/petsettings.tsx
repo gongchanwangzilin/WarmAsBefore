@@ -183,6 +183,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
     ),
   );
   const [hoverHint, setHoverHint] = useState('');
+  const [sfxNote, setSfxNote] = useState('');
   const [binding, setBinding] = useState('跟随存档主角');
   const [walking, setWalking] = useState(WALKING[0]);
   const [doubleClick, setDoubleClick] = useState(DOUBLE_CLICK[0]);
@@ -198,6 +199,16 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
   const [thinkInterval, setThinkInterval] = useState('10');
   const [speakReplies, setSpeakReplies] = useState(false);
   const [voice, setVoice] = useState(VOICES[0]);
+
+  // 试听走宿主的播放器：放不出来就把它的原话写在这儿，不假装响过了。
+  const playSfx = async (category: 'tap' | 'typing' | 'purr') => {
+    setSfxNote('');
+    try {
+      await bridge.request('pet.sfx', { category });
+    } catch (cause: unknown) {
+      setSfxNote(`这段音效放不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+    }
+  };
   const [pitch, setPitch] = useState(1);
   const [rate, setRate] = useState(1);
   const [respond, setRespond] = useState(RESPOND[0]);
@@ -596,7 +607,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
               <span style={bodySm}>打字音</span>
               <span style={rowDesc}>气泡逐字浮现时的那串小键盘声</span>
             </div>
-            <GlassButton size="sm" onClick={() => void bridge.request('pet.sfx', { category: 'typing' }).catch(() => undefined)}>
+            <GlassButton size="sm" onClick={() => void playSfx('typing')}>
               试听
             </GlassButton>
             <GlassSwitch checked={typingSound} onChange={setTypingSound} label="打字音" />
@@ -613,7 +624,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
             </div>
             <GlassSlider label="单击音效" width={150} value={tapLevel} onChange={setTapLevel} format={() => `${Math.round(tapLevel * 100)}%`} />
             <span style={{ ...caption, textAlign: 'right' }}>{Math.round(tapLevel * 100)}%</span>
-            <GlassButton size="sm" onClick={() => void bridge.request('pet.sfx', { category: 'tap' }).catch(() => undefined)}>
+            <GlassButton size="sm" onClick={() => void playSfx('tap')}>
               试听
             </GlassButton>
           </div>
@@ -625,7 +636,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
             </div>
             <GlassSlider label="打字音音量" width={150} value={typingLevel} onChange={setTypingLevel} format={() => `${Math.round(typingLevel * 100)}%`} />
             <span style={{ ...caption, textAlign: 'right' }}>{Math.round(typingLevel * 100)}%</span>
-            <GlassButton size="sm" onClick={() => void bridge.request('pet.sfx', { category: 'typing' }).catch(() => undefined)}>
+            <GlassButton size="sm" onClick={() => void playSfx('typing')}>
               试听
             </GlassButton>
           </div>
@@ -782,6 +793,11 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
           {settings}
         </div>
       </main>
+      {sfxNote ? (
+        <p style={{ margin: 0, padding: '0 var(--w-pad-page, 16px) 12px', fontSize: 'var(--w-size-caption)', color: 'var(--w-signal)', lineHeight: 1.6 }}>
+          {sfxNote}
+        </p>
+      ) : null}
     </PageShell>
   );
 }

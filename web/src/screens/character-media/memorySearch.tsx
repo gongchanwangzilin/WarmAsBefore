@@ -53,10 +53,16 @@ export function MemorySearch({ bridge, navigate, back }: ScreenProps) {
         const first = roster.characters[0];
         if (!first || !alive) return;
         setCharId(first.id);
-        const result = await bridge.request('memory.list', { charId: first.id });
-        if (alive) setEntries(result.entries);
+        try {
+          const result = await bridge.request('memory.list', { charId: first.id });
+          if (alive) setEntries(result.entries);
+        } catch (cause: unknown) {
+          if (alive) setNote(`记忆条目读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+        }
       })
-      .catch(() => undefined);
+      .catch((cause: unknown) => {
+        if (alive) setNote(`角色表读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      });
     return () => {
       alive = false;
     };

@@ -83,7 +83,20 @@ export function Save({ bridge, query, navigate, back }: ScreenProps) { ... }
 新增能力时，桥方法先加在 `Services/Web/WebBridge.cs` 的白名单与 `bridge/protocol.ts` 里，
 再接到页面；三处（C# / protocol / mock）缺一处，`npm run check` 与 tsc 都会拦住。
 
-## 七、自检
+## 七、读失败不许装成「没有数据」
+
+这是全项目最硬的一条：**不许编假成功，也不许隐藏错误**。
+
+- 桥这边读盘/读表失败，一律抛 `WebBridgeException("E_BACKEND", "……读不出来：" + ex.Message)`，
+  不要 `catch` 之后回 `Array.Empty<object>()` 或 `null` —— 空表和读故障在界面上长得一模一样。
+- 页面这边 `catch` 必须把 `cause.message` 摆到页面上（或用 `Note warn`），不要 `catch(() => undefined)`。
+  只有「下一次点击还会重试」的预取、`nav.open`/`ui.ready` 这类宿主通知，可以静默。
+- 数值没有来源就给 `null` 并显示「—」，不要拿源码出厂值（300 / 30 / 100）顶上去；
+  那一栏读不出来时在旁边写明是哪一条读不出来。
+- 本地假后端（`bridge/mock.ts`）也是同理：缺方法就让它报 `E_UNKNOWN_METHOD`，需要演示数据的补真形状的假数据，
+  不要为了「页面好看」在组件里硬编码。
+
+## 八、自检
 
 ```bash
 cd web && npm run check

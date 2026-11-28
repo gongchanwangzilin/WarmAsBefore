@@ -163,6 +163,7 @@ export function MentalHealth({ bridge, back }: ScreenProps) {
   // 安全感是角色身上的一个数值（CharacterState.Security，0–1000，与好感同刻度）。
   // 桥已经把这一格送到 characters.list 上，所以这里读真数；还没进存档时按源码空态写。
   const [security, setSecurity] = useState<{ who: string; value: number } | null>(null);
+  const [readError, setReadError] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -174,7 +175,10 @@ export function MentalHealth({ bridge, back }: ScreenProps) {
         if (!who) return;
         setSecurity({ who: who.nickname || who.name, value: Math.round(((who.security ?? 0) / 1000) * 100) });
       })
-      .catch(() => undefined);
+      .catch((cause: unknown) => {
+        if (!alive) return;
+        setReadError(`安全感读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      });
     return () => {
       alive = false;
     };
@@ -195,10 +199,16 @@ export function MentalHealth({ bridge, back }: ScreenProps) {
         const first = characters[0];
         if (!first || !alive) return;
         setCharId(first.id);
-        const result = await bridge.request('mental.list', { charId: first.id });
-        if (alive) setActive(result.states);
+        try {
+          const result = await bridge.request('mental.list', { charId: first.id });
+          if (alive) setActive(result.states);
+        } catch (cause: unknown) {
+          if (alive) setReadError(`心理状况列表读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+        }
       })
-      .catch(() => undefined);
+      .catch((cause: unknown) => {
+        if (alive) setReadError(`角色表读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      });
     return () => {
       alive = false;
     };
@@ -324,6 +334,7 @@ export function MentalHealth({ bridge, back }: ScreenProps) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--w-space-2)', flexWrap: 'wrap' }}>
               <SignalButton onClick={() => void add()}>加到当前角色</SignalButton>
               {status ? <span style={caption}>{status}</span> : null}
+              {readError ? <span style={{ ...caption, color: 'var(--w-signal)' }}>{readError}</span> : null}
             </div>
             <p style={caption}>{CATALOG_NOTE}</p>
           </Card>

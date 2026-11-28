@@ -27,20 +27,33 @@ export function PresetCard({ bridge }: { bridge: Bridge }) {
       .then(({ presets: rows }) => {
         if (!dropped) setPresets(rows);
       })
-      .catch(() => undefined);
+      .catch((cause: unknown) => {
+        if (!dropped) setFailure(`配色读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      });
     void bridge
       .request('palette.get', {})
       .then(({ preset }) => {
         if (!dropped) setActive(preset);
       })
-      .catch(() => undefined);
+      .catch((cause: unknown) => {
+        if (!dropped) setFailure(`当前配色读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      });
     return () => {
       dropped = true;
     };
   }, [bridge]);
 
-  // 宿主没给预设（老桥、空表）：不摆一排空格子。
-  if (presets.length === 0) return null;
+  // 读失败就把原因摆出来；真是一张空表才不摆空格子。
+  if (presets.length === 0) {
+    if (!failure) return null;
+    return (
+      <SettingCard title="配色" note="五套预设只换种子：主色、状态色与底色档。">
+        <SettingBlock>
+          <p style={{ margin: 0, fontSize: 'var(--w-size-caption)', color: 'var(--w-signal)', lineHeight: 1.6 }}>{failure}</p>
+        </SettingBlock>
+      </SettingCard>
+    );
+  }
 
   const choose = async (id: string) => {
     if (pending) return;

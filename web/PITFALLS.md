@@ -59,10 +59,13 @@
 | 47 | 创建地图十颗钮全是 Inert：检索、取片、导入、背景、Key、JSON 一条都没接 | 复刻期 | — | **本轮已接真后端** | `map.search|build|adopt|importJson|exportJson|background.fill|amapKey.set`；取片数完才允许导入，导入走 `AdoptAsync`（会覆盖当前图，界面上写明） |
 | 48 | 取景页三颗钮（导入照片 / 打开取景包 / 导出取景包）与「记上这组绑定」全点不动 | 复刻期 | — | **本轮已接真后端** | `map.photos.list|import|bind|remove` + `map.captures.export|import`；街道绑定用 `MapEdge.RoadName`（不是 `Road`，那是路种），跨层错绑由 `ValidatePhotoBinding` 拦下并原话上屏 |
 | 49 | 流程图整页规则是本地数组：新建/改名/启停/删除都只在这个页面，试跑没有方法 | 复刻期 | — | **本轮已接真后端** | `flows.list|run|save|delete`；试跑走 `FlowService.RunRuleAsync`（与游戏内触发同一条路）。心理状况 `mental.list|set|remove`、桌宠 `pet.studio.state|generate|cancel` 也一起接上 |
+| 50 | 读接口失败被当成「没有数据」：`catch` 里回空表或 `return null`，界面于是显示「你还没有存档 / 还没有厂商 / 附近没别的地方」，用户分不清是空还是坏 | 复刻期 | — | **本轮已修** | C# 侧 8 处（`plugins.list`、`worldbook.list`、`memory.tags`、`showcases.list`、`novels.list`、`saves.list`、`save.summary`、`memory.graph` 的空表分支）改成抛 `E_BACKEND` + 宿主原话；web 侧 10 处静默 `catch(() => undefined)` 改成把原因上屏（配色、模型列表、记忆页、心理状况、世界书、平行宇宙、桌宠试听、地图页现状、名册、存档列表） |
+| 51 | 主界面读失败时回落到源码出厂值（好感 300 / 信任 30 / 精力 100 / 余额 ¤ 1000），看起来像真数据 | 复刻期 | — | **本轮已修** | `useLive` 的数值改成 `number \| null`，读不出来这一栏显示「—」，舞台下写明是哪一条读不出来；余额改读 `shop.catalog`。`map.travel` 也改成走完再回话，半路失败不再只写日志 |
+| 52 | 存档里 `SaveSlot.Character` 存的是 `State.CharacterId`（不是名字），列表却直接印这个字段，页面上出现 `demo · 书房` | 复刻期 | — | **本轮已修** | 存档页与主界面都改成 id → 名册里取真名/头像（老档落名字的也认）；名册的「在 N 份存档里」也按 id 数，存档表读不到时显示「—」并说明，不再算成 0 |
 
 ## 统计
 
-- 共 **49** 条。已修/已守 **43** 条，其中本轮修掉 **29** 条（#10 #11 #14 #15 #16 #17 #26–#49 里除 #30 以外的全部）。
+- 共 **52** 条。已修/已守 **46** 条，其中本轮修掉 **32** 条（#10 #11 #14 #15 #16 #17 #26–#52 里除 #30 以外的全部）。
 - **仍未完成 0** 条机械项；**潜伏 1** 条（#12 胶囊回潮），**未验证 3** 条（#18 #19 #20，要跑应用才敢下结论）。
 - 可复现的机械检查：`npm run check`（结构守卫，见 #33）已覆盖 #26 #28 #29 的成因与 #30；
   其余三条仍靠手跑：
