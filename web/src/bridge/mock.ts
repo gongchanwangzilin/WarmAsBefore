@@ -219,13 +219,17 @@ const MOCK_CHARACTERS = [
   },
 ];
 
-/** 假后端没有装任何模型：照实回空表，提示条才会说「还没配置任何模型」。 */
-const MOCK_PROVIDERS: {
+/** 假后端的厂商表：内存里的，接一家 / 停一家 / 删一家都能在浏览器里走完整条路。 */
+type MockProvider = {
+  id: string;
   name: string;
   endpoint: string;
   enabled: boolean;
+  keyCount: number;
   models: { model: string; label: string; enabled: boolean; contextWindow: number; tools: boolean; json: boolean; vision: boolean }[];
-}[] = [];
+};
+
+const MOCK_PROVIDERS: MockProvider[] = [];
 
 /** 假后端里只有一部演示用的小说，用来验平行宇宙那一页的版式。 */
 const MOCK_NOVELS = [
@@ -258,7 +262,41 @@ const handlers = {
   'characters.list': () => ({ characters: MOCK_CHARACTERS.map((row) => ({ ...row })) }),
   'saves.list': () => ({ slots: MOCK_SAVES.map((row) => ({ ...row })) }),
   'novels.list': () => ({ novels: MOCK_NOVELS.map((row) => ({ ...row, characters: [...row.characters] })) }),
-  'ai.providers': () => ({ providers: MOCK_PROVIDERS.map((row) => ({ ...row, models: row.models.map((m) => ({ ...m })) })) }),
+  'ai.providers': () => ({
+    providers: MOCK_PROVIDERS.map((row) => ({ ...row, models: row.models.map((m) => ({ ...m })) })),
+  }),
+  'ai.provider.add': (params: Params<'ai.provider.add'>) => {
+    if (!params.url.trim()) throw { code: 'E_BAD_PARAMS' as const, message: '先填端点地址（OpenAI 兼容）。' };
+    const keys = params.keys.split(/[\n,]/).map((k) => k.trim()).filter(Boolean);
+    if (keys.length === 0) throw { code: 'E_BAD_PARAMS' as const, message: '至少要给一枚密钥。' };
+    if (MOCK_PROVIDERS.some((row) => row.endpoint.toLowerCase() === params.url.trim().toLowerCase())) {
+      throw { code: 'E_REJECTED' as const, message: '这个端点已经在表里了。' };
+    }
+    const id = 'mock-' + Math.random().toString(36).slice(2, 8);
+    MOCK_PROVIDERS.push({
+      id,
+      name: params.name?.trim() || params.url.replace(/^https?:\/\//, '').split('/')[0],
+      endpoint: params.url.trim(),
+      enabled: true,
+      keyCount: keys.length,
+      models: params.model?.trim()
+        ? [{ model: params.model.trim(), label: params.model.trim(), enabled: true, contextWindow: 0, tools: true, json: false, vision: false }]
+        : [],
+    });
+    return { ok: true, id, message: '接上了（浏览器里的假后端只记在内存里）。' };
+  },
+  'ai.provider.toggle': (params: Params<'ai.provider.toggle'>) => {
+    const row = MOCK_PROVIDERS.find((p) => p.id === params.id);
+    if (!row) throw { code: 'E_NOT_FOUND' as const, message: '表里没有这家厂商。' };
+    row.enabled = params.enabled;
+    return { ok: true, enabled: params.enabled, message: params.enabled ? '已启用。' : '已停用，轮换会跳过它。' };
+  },
+  'ai.provider.remove': (params: Params<'ai.provider.remove'>) => {
+    const at = MOCK_PROVIDERS.findIndex((p) => p.id === params.id);
+    if (at < 0) throw { code: 'E_NOT_FOUND' as const, message: '表里没有这家厂商。' };
+    const [row] = MOCK_PROVIDERS.splice(at, 1);
+    return { ok: true, message: `删掉了「${row.name}」。` };
+  },
   // 假后端没有对话存档：照实回一张空表，主界面那句「这一局还没有说过话」才是真的。
   'chat.history': (params: Params<'chat.history'>) => ({
     characterId: params.characterId ?? 'demo',

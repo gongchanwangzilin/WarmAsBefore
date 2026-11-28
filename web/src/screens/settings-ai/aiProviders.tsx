@@ -9,6 +9,8 @@ import type { ScreenProps } from '../types';
  * AI 厂商管理：Views/Settings/AiProvidersPage.xaml（111 行）+ 同名 code-behind。
  * 一家厂商 = 一个端点 + 一组密钥 + 多款模型；顺序即优先级，失灵自动换下一家。
  * 列表来自 ai.providers（WebBridge.AiProviders）：只读已经存下的厂商与模型，不含密钥本身。
+ * 新增 / 启停 / 删除分别走 ai.provider.add|toggle|remove —— 写的是 UserSettings.AiProviders，
+ * 下一次模型调用按新表轮换；密钥只在宿主里存，前端永远只看到枚数。
  */
 
 type ProviderModel = {
@@ -22,6 +24,7 @@ type ProviderModel = {
 };
 
 type Provider = {
+  id: string;
   name: string;
   endpoint: string;
   enabled: boolean;
@@ -80,12 +83,74 @@ export function AiProviders({ bridge, navigate, back }: ScreenProps) {
     };
   }, [bridge, ticket]);
 
-  const addProvider = () => {
+  const [busy, setBusy] = useState('');
+
+  // 三个写动作回的原话都照登：成功说清写了什么，失败是宿主自己那句。
+  const addProvider = async () => {
+    if (busy) return;
     if (newUrl.trim().length === 0) {
       setStatus('先填端点地址（OpenAI 兼容），再点「添加厂商」。');
       return;
     }
-    setStatus('新增厂商还没有接通写入：这一页只显示已经存下的厂商与模型。');
+    if (newKeys.trim().length === 0) {
+      setStatus('再填至少一枚密钥：没有密钥这条端点调不通。');
+      return;
+    }
+    setBusy('add');
+    setStatus('');
+    try {
+      const timeout = Number(newTimeout);
+      const result = await bridge.request('ai.provider.add', {
+        name: newName.trim(),
+        url: newUrl.trim(),
+        keys: newKeys,
+        model: newModel.trim(),
+        ...(Number.isFinite(timeout) && timeout > 0 ? { timeoutSeconds: Math.round(timeout) } : {}),
+      });
+      setStatus(result.message);
+      setNewName('');
+      setNewModel('');
+      setNewUrl('');
+      setNewKeys('');
+      setNewTimeout('');
+      setTicket((n) => n + 1);
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '这一家没有接上，宿主没有说明原因。');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const toggleProvider = async (provider: Provider, enabled: boolean) => {
+    if (busy) return;
+    setBusy(provider.id);
+    setStatus('');
+    try {
+      const result = await bridge.request('ai.provider.toggle', { id: provider.id, enabled });
+      setStatus(result.message);
+      setTicket((n) => n + 1);
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '这一家没改成功，宿主没有说明原因。');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const removeProvider = async (provider: Provider) => {
+    if (busy) return;
+    const warn = `删掉「${titleOf(provider)}」？它下面的 ${provider.models.length} 款模型与 ${provider.keyCount} 枚密钥会一起消失，不可恢复。`;
+    if (!window.confirm(warn)) return;
+    setBusy(provider.id);
+    setStatus('');
+    try {
+      const result = await bridge.request('ai.provider.remove', { id: provider.id });
+      setStatus(result.message);
+      setTicket((n) => n + 1);
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '这一家没删掉，宿主没有说明原因。');
+    } finally {
+      setBusy('');
+    }
   };
 
   return (
@@ -129,12 +194,16 @@ export function AiProviders({ bridge, navigate, back }: ScreenProps) {
               <GlassSwitch
                 label={`${titleOf(provider)} 启用`}
                 checked={provider.enabled}
-                onChange={() => undefined}
-                disabled
+                onChange={(enabled) => void toggleProvider(provider, enabled)}
               />
             </div>
 
-            <p style={{ margin: 'var(--w-space-2) 0 0', ...CAPTION }}>{modelsHintOf(provider)}</p>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--w-space-2)', marginTop: 'var(--w-space-2)' }}>
+              <p style={{ margin: 0, ...CAPTION }}>{modelsHintOf(provider)}</p>
+              <GlassButton size="sm" onClick={() => void removeProvider(provider)}>
+                删除
+              </GlassButton>
+            </div>
           </Card>
         ))}
 
@@ -147,8 +216,8 @@ export function AiProviders({ bridge, navigate, back }: ScreenProps) {
         ) : providers.length === 0 ? (
           <Empty
             title="还没有厂商"
-            reason="还没有接入厂商，这一页现在只读。"
-            hint="新增与改密钥要等宿主给出写入方法；在那之前请到桌面端设置里接一家厂商。"
+            reason="一家都还没接：下面填端点与密钥就能接上第一家。"
+            hint="密钥只在宿主里存，这一页只显示枚数。"
           />
         ) : null}
 

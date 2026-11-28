@@ -372,6 +372,9 @@ public sealed class WebBridge
         "app.info" => AppInfoJson(),
         "pet.sfx" => PetSfx(p),
         "pet.anchor" => await PetAnchorAsync(p),
+        "ai.provider.add" => await AiProviderAddAsync(p),
+        "ai.provider.toggle" => await AiProviderToggleAsync(p),
+        "ai.provider.remove" => await AiProviderRemoveAsync(p),
         "shop.catalog" => await ShopCatalogAsync(),
         "shop.buy" => await ShopActionAsync(p, "buy"),
         "shop.gift" => await ShopActionAsync(p, "gift"),
@@ -2151,6 +2154,7 @@ public sealed class WebBridge
         {
             providers = s.AiProviders.Select(p => new
             {
+                id = p.Id,
                 name = p.Name,
                 endpoint = p.Url,
                 enabled = p.Enabled,
@@ -3109,6 +3113,123 @@ public sealed class WebBridge
             default:
                 throw new WebBridgeException("E_BAD_PARAMS", "pet.anchor 只认 get / capture / clear：" + action);
         }
+    }
+
+    /// <summary>
+    /// <c>ai.provider.add</c>：接一家 OpenAI 兼容厂商 —— 端点必填，密钥一行一枚，可带首款模型。
+    /// 只写设置，不改动正在跑的会话；下一次模型调用按新的厂商表轮换。
+    /// </summary>
+    private async Task<object?> AiProviderAddAsync(JsonElement p)
+    {
+        var name = OptionalText(p, "name").Trim();
+        var url = OptionalText(p, "url").Trim();
+        if (url.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "ai.provider.add 需要 {url}：OpenAI 兼容的 chat/completions 端点。");
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            throw new WebBridgeException("E_BAD_PARAMS", "端点要写成 http(s) 的完整地址。");
+
+        var keys = OptionalText(p, "keys")
+            .Split(new[] { '\n', '\r', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+        if (keys.Count == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "至少要给一枚密钥，否则这条端点调不通。");
+
+        var model = OptionalText(p, "model").Trim();
+        int? timeout = p.TryGetProperty("timeoutSeconds", out var t) && t.ValueKind == JsonValueKind.Number
+            ? Math.Clamp(t.GetInt32(), 3, 600)
+            : null;
+
+        var settings = _settings.Current;
+        if (settings.AiProviders.Any(existing => string.Equals(existing.Url.Trim(), url, StringComparison.OrdinalIgnoreCase)))
+            throw new WebBridgeException("E_REJECTED", "这个端点已经在表里了：同一家厂商不重复接，改模型请在「模型管理」里加。");
+
+        var provider = new AiProvider
+        {
+            Name = name.Length > 0 ? name : new Uri(url).Host,
+            Url = url,
+            Keys = keys,
+            Enabled = true,
+            TimeoutSeconds = timeout,
+            Models = model.Length > 0
+                ? new List<AiProviderModel> { new() { Model = model, Label = model, Enabled = true } }
+                : new List<AiProviderModel>(),
+        };
+
+        await _gate.WaitAsync();
+        try
+        {
+            _settings.Apply(settings with { AiProviders = new List<AiProvider>(settings.AiProviders) { provider } });
+            await _settings.Persist();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        Emit("settings.changed", new { values = SettingsValues() });
+        return new
+        {
+            ok = true,
+            id = provider.Id,
+            message = $"接上了「{provider.Name}」：{provider.Summary}",
+        };
+    }
+
+    /// <summary><c>ai.provider.toggle</c>：{id, enabled}；关掉的厂商不参与轮换。</summary>
+    private async Task<object?> AiProviderToggleAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "ai.provider.toggle 需要 {id}。");
+        if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("enabled", out var flag) || flag.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new WebBridgeException("E_BAD_PARAMS", "ai.provider.toggle 需要 {enabled: true|false}。");
+        var enabled = flag.GetBoolean();
+
+        var settings = _settings.Current;
+        var hit = settings.AiProviders.FirstOrDefault(row => row.Id == id)
+                  ?? throw new WebBridgeException("E_NOT_FOUND", "表里没有这家厂商（可能已经从桌面端删掉了）：" + id);
+        var next = settings.AiProviders
+            .Select(row => row.Id == id ? row with { Enabled = enabled } : row)
+            .ToList();
+
+        await _gate.WaitAsync();
+        try
+        {
+            _settings.Apply(settings with { AiProviders = next });
+            await _settings.Persist();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        Emit("settings.changed", new { values = SettingsValues() });
+        return new { ok = true, enabled, message = enabled ? $"已启用「{hit.Name}」。" : $"已停用「{hit.Name}」，轮换会跳过它。" };
+    }
+
+    /// <summary><c>ai.provider.remove</c>：{id}。删掉连带它的模型与密钥，不可恢复。</summary>
+    private async Task<object?> AiProviderRemoveAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "ai.provider.remove 需要 {id}。");
+
+        var settings = _settings.Current;
+        var hit = settings.AiProviders.FirstOrDefault(row => row.Id == id)
+                  ?? throw new WebBridgeException("E_NOT_FOUND", "表里没有这家厂商（可能已经从桌面端删掉了）：" + id);
+        var next = settings.AiProviders.Where(row => row.Id != id).ToList();
+
+        await _gate.WaitAsync();
+        try
+        {
+            _settings.Apply(settings with { AiProviders = next });
+            await _settings.Persist();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        Emit("settings.changed", new { values = SettingsValues() });
+        return new { ok = true, message = $"删掉了「{hit.Name}」（含 {hit.Keys.Count} 枚密钥与 {hit.Models.Count} 款模型）。" };
     }
 
     // ==================== 通用：打开链接 / 导入资料包 / 备份存档 ====================

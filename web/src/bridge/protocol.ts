@@ -918,6 +918,8 @@ export type Requests = {
     params: Record<string, never>;
     result: {
       providers: {
+        /** 厂商 id：启停与删除都靠它，桌面端改了以后 id 会变，所以每次重读。 */
+        id: string;
         name: string;
         endpoint: string;
         enabled: boolean;
@@ -935,6 +937,18 @@ export type Requests = {
       }[];
     };
   };
+  /** 接一家 OpenAI 兼容厂商：端点必填，密钥一行一枚（可多枚轮换），可顺带挂首款模型。 */
+  'ai.provider.add': {
+    params: { name?: string; url: string; keys: string; model?: string; timeoutSeconds?: number };
+    result: { ok: boolean; id: string; message: string };
+  };
+  /** 启停一家厂商：关掉的不参与轮换。 */
+  'ai.provider.toggle': {
+    params: { id: string; enabled: boolean };
+    result: { ok: boolean; enabled: boolean; message: string };
+  };
+  /** 删掉一家厂商（连带它的模型与密钥，不可恢复）。 */
+  'ai.provider.remove': { params: { id: string }; result: { ok: boolean; message: string } };
   /** 已装插件。 */
   'plugins.list': {
     params: Record<string, never>;
