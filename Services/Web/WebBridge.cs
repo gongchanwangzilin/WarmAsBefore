@@ -66,6 +66,8 @@ public sealed class WebBridge
     private readonly Services.MapService _map;
     /// <summary>人类记忆库：列条目、手动记一条、钉核心、链式回忆。</summary>
     private readonly HumanMemoryService _human;
+    /// <summary>关系网：节点、边、分片布局、参数模型与量化检索。</summary>
+    private readonly RelationNetworkService _net;
 
     /// <summary>一次 <c>voice.listen</c> 的取消令牌：<c>voice.cancel</c> 与它接的正是引擎自己的 StopListening。</summary>
     private CancellationTokenSource? _voiceCts;
@@ -108,7 +110,7 @@ public sealed class WebBridge
         PersonaMemoryService persona, BackgroundService background, SpeechService speech,
         Modules.Market.ShopService shop, Services.CloudSync.CloudSyncService cloud,
         Modules.DataPack.SmartImporter import, Services.MapService map,
-        HumanMemoryService human) : this()
+        HumanMemoryService human, RelationNetworkService net) : this()
     {
         _settings = settings;
         _saves = saves;
@@ -135,6 +137,7 @@ public sealed class WebBridge
         _import = import;
         _map = map;
         _human = human;
+        _net = net;
 
         // 天气轮询改的是背景服务里的场景：它一变，整份外观就重新推一次，
         // 前端天气层（web/src/lib/atmosphere.ts）据此换雨/雪/尘，不用自己猜。
@@ -330,6 +333,15 @@ public sealed class WebBridge
         "memory.search" => await MemorySearchAsync(p),
         "memory.forget" => await MemoryForgetAsync(p),
         "memory.heal" => await MemoryHealAsync(p),
+        "memory.graph" => await MemoryGraphAsync(p),
+        "memory.graph.json" => await MemoryGraphJsonAsync(p),
+        "memory.graph.weave" => await MemoryGraphWeaveAsync(p),
+        "memory.graph.link" => await MemoryGraphLinkAsync(p),
+        "memory.graph.unlink" => await MemoryGraphUnlinkAsync(p),
+        "memory.graph.weight" => await MemoryGraphWeightAsync(p),
+        "memory.graph.forget" => await MemoryGraphForgetAsync(p),
+        "memory.graph.params" => await MemoryGraphParamsSetAsync(p),
+        "memory.graph.quant" => await MemoryGraphQuantAsync(p),
         "showcase.get" => await ShowcaseGetAsync(p),
         "showcase.save" => await ShowcaseSaveAsync(p),
         "showcase.create" => await ShowcaseCreateAsync(p),
@@ -1362,6 +1374,228 @@ public sealed class WebBridge
         if (!ok) throw new WebBridgeException("E_REJECTED", message);
         Emit("data.changed", new { what = "characters" });
         return new { ok = true, id = memoryId, message, stage, intensity = Math.Round(intensity, 2) };
+    }
+
+    // ==================== 关系网 ====================
+
+    /// <summary>画布尺寸：关系网的坐标按这一块算好后交给前端，前端只负责平移缩放。</summary>
+    private const double GraphCanvasW = 900;
+    private const double GraphCanvasH = 600;
+
+    /// <summary>
+    /// <c>memory.graph</c>：取整张网（节点、边、分片、参数、底账计数），并把坐标摊到画布上。
+    /// 位置由 <see cref="RelationLayout.BuildMesh"/> 算（纯函数、无随机数），所以同一张网每次摆得一样。
+    /// </summary>
+    private async Task<object?> MemoryGraphAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "memory.graph 需要 {charId}。");
+
+        var graph = await _net.SnapshotAsync(charId);
+        var nets = await _net.NetsAsync(charId);
+        var stats = await _net.StatsAsync(charId);
+        var mesh = RelationLayout.BuildMesh(graph.Edges, nets, graph.Nodes.Count);
+
+        // 世界坐标 → 画布坐标：等比缩到画布里并居中，边距 60，给标签留位置。
+        var places = mesh.Places.Values.ToList();
+        var minX = places.Count == 0 ? 0 : places.Min(place => place.X);
+        var maxX = places.Count == 0 ? 0 : places.Max(place => place.X);
+        var minY = places.Count == 0 ? 0 : places.Min(place => place.Y);
+        var maxY = places.Count == 0 ? 0 : places.Max(place => place.Y);
+        var spanX = Math.Max(1, maxX - minX);
+        var spanY = Math.Max(1, maxY - minY);
+        var scale = Math.Min((GraphCanvasW - 120) / spanX, (GraphCanvasH - 120) / spanY);
+        if (double.IsInfinity(scale) || scale <= 0) scale = 1;
+        var offX = (GraphCanvasW - spanX * scale) / 2 - minX * scale;
+        var offY = (GraphCanvasH - spanY * scale) / 2 - minY * scale;
+        double FitX(double x) => Math.Round(x * scale + offX, 1);
+        double FitY(double y) => Math.Round(y * scale + offY, 1);
+
+        var netOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var net in nets)
+            foreach (var nodeId in net.NodeIds)
+                netOf[nodeId] = net.Name;
+
+        return new
+        {
+            charId,
+            canvas = new { width = GraphCanvasW, height = GraphCanvasH },
+            nodes = graph.Nodes
+                .Select(node => new
+                {
+                    id = node.Id,
+                    label = node.Label,
+                    kind = node.Kind.ToString(),
+                    kindText = Relations.NodeText(node.Kind),
+                    net = netOf.TryGetValue(node.Id, out var netName) ? netName : "",
+                    x = mesh.Places.TryGetValue(node.Id, out var place) ? FitX(place.X) : 0,
+                    y = mesh.Places.TryGetValue(node.Id, out var placed) ? FitY(placed.Y) : 0,
+                    depth = mesh.Places.TryGetValue(node.Id, out var deep) ? deep.Depth : 0,
+                    salience = Math.Round(node.Salience, 2),
+                    source = node.Source,
+                })
+                .ToList(),
+            edges = graph.Edges
+                .Select(edge => new
+                {
+                    from = edge.From,
+                    to = edge.To,
+                    kind = edge.Kind.ToString(),
+                    kindText = Relations.KindText(edge.Kind),
+                    weight = Math.Round(edge.Weight, 2),
+                    source = edge.Source,
+                })
+                .ToList(),
+            nets = mesh.Nets
+                .Select(net => new
+                {
+                    id = net.Id,
+                    name = net.Name,
+                    x = FitX(net.X),
+                    y = FitY(net.Y),
+                    radius = Math.Round(net.Radius * scale, 1),
+                    count = net.Count,
+                    dominant = Relations.NodeText(net.Dominant),
+                    isLoose = net.IsLoose,
+                })
+                .ToList(),
+            hidden = mesh.Hidden,
+            @params = DescribeRelationParams(await _net.ParamsAsync(charId)),
+            stats = new
+            {
+                turns = stats.Turns,
+                terms = stats.DocFreq.Count,
+                pairs = stats.Cooc.Count,
+                backend = _net.QuantBackendText,
+                links = await _net.LinkCountAsync(charId),
+            },
+        };
+    }
+
+    private static object DescribeRelationParams(RelationParams r) => new
+    {
+        k = r.SaturationK,
+        fan = r.FanExponent,
+        hop = r.HopDamping,
+        halfLife = r.ForgetHalfLifeDays,
+        permanent = r.PermanentFraction,
+        floor = r.ActivationFloor,
+    };
+
+    /// <summary><c>memory.graph.json</c>：磁盘上那一份网的原样 JSON（改它等于改 TA 的脑子，所以给全文）。</summary>
+    private async Task<object?> MemoryGraphJsonAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "memory.graph.json 需要 {charId}。");
+        return new { charId, json = await _net.ToJsonAsync(charId) };
+    }
+
+    /// <summary><c>memory.graph.weave</c>：按底账把该有的线补一遍（人工定过的边不覆盖）。</summary>
+    private async Task<object?> MemoryGraphWeaveAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "memory.graph.weave 需要 {charId}。");
+        var written = await _net.WeaveAsync(charId);
+        return new { charId, written };
+    }
+
+    /// <summary><c>memory.graph.link</c>：在两个点之间建一条联系（人工定下的，统计不再覆盖）。</summary>
+    private async Task<object?> MemoryGraphLinkAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        var fromId = OptionalText(p, "fromId");
+        var toId = OptionalText(p, "toId");
+        if (charId.Length == 0 || fromId.Length == 0 || toId.Length == 0 || fromId == toId)
+            throw new WebBridgeException("E_BAD_PARAMS", "memory.graph.link 需要 {charId, fromId, toId}（两个点不能是同一个）。");
+        var kindText = OptionalText(p, "kind");
+        var kind = Enum.TryParse<RelationKind>(kindText, ignoreCase: true, out var parsed) ? parsed : RelationKind.Associated;
+        await _net.LinkNodesAsync(charId, fromId, toId, kind);
+        return new { ok = true, fromId, toId, kind = kind.ToString(), kindText = Relations.KindText(kind) };
+    }
+
+    /// <summary><c>memory.graph.unlink</c>：断开两个点之间的全部联系；本来就没有时如实说。</summary>
+    private async Task<object?> MemoryGraphUnlinkAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        var fromId = OptionalText(p, "fromId");
+        var toId = OptionalText(p, "toId");
+        if (charId.Length == 0 || fromId.Length == 0 || toId.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "memory.graph.unlink 需要 {charId, fromId, toId}。");
+        var removed = await _net.RemoveBetweenAsync(charId, fromId, toId);
+        return new { ok = removed, fromId, toId, message = removed ? "断开了。" : "这条已经不在了。" };
+    }
+
+    /// <summary><c>memory.graph.weight</c>：把一条联系直接调到给定权重（人工纠错「哪有这么强」）。</summary>
+    private async Task<object?> MemoryGraphWeightAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        var fromId = OptionalText(p, "fromId");
+        var toId = OptionalText(p, "toId");
+        var weight = p.TryGetProperty("weight", out var w) && w.ValueKind == JsonValueKind.Number ? w.GetDouble() : 1.0;
+        if (charId.Length == 0 || fromId.Length == 0 || toId.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "memory.graph.weight 需要 {charId, fromId, toId, weight}。");
+        var ok = await _net.SetEdgeWeightAsync(charId, fromId, toId, weight);
+        if (!ok) throw new WebBridgeException("E_REJECTED", "这条联系已经不在网里了。");
+        return new { ok = true, fromId, toId, weight = Math.Round(Math.Clamp(weight, 0.1, 500), 2) };
+    }
+
+    /// <summary><c>memory.graph.forget</c>：忘掉一个点（连带它的所有枝）。</summary>
+    private async Task<object?> MemoryGraphForgetAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        var nodeId = OptionalText(p, "nodeId");
+        if (charId.Length == 0 || nodeId.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "memory.graph.forget 需要 {charId, nodeId}。");
+        await _net.RemoveNodeAsync(charId, nodeId);
+        return new { ok = true, nodeId };
+    }
+
+    /// <summary><c>memory.graph.params</c>：存下这张网怎么算（「存成 TA 的联想方式」）；越界的值一律夹回范围。</summary>
+    private async Task<object?> MemoryGraphParamsSetAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "memory.graph.params 需要 {charId}。");
+        double Pick(string name, double fallback)
+            => p.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : fallback;
+
+        var current = await _net.ParamsAsync(charId);
+        var next = new RelationParams
+        {
+            SaturationK = Pick("k", current.SaturationK),
+            FanExponent = Pick("fan", current.FanExponent),
+            HopDamping = Pick("hop", current.HopDamping),
+            ForgetHalfLifeDays = Pick("halfLife", current.ForgetHalfLifeDays),
+            PermanentFraction = Pick("permanent", current.PermanentFraction),
+            ActivationFloor = Pick("floor", current.ActivationFloor),
+        }.Clamped();
+        await _net.SaveParamsAsync(charId, next);
+        return new { ok = true, @params = DescribeRelationParams(next) };
+    }
+
+    /// <summary><c>memory.graph.quant</c>：量化模型看「哪些说法在数值上挨得近」（共现统计或本地 embedding）。</summary>
+    private async Task<object?> MemoryGraphQuantAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        var text = OptionalText(p, "text").Trim();
+        if (charId.Length == 0 || text.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "memory.graph.quant 需要 {charId, text}。");
+        var matches = await _net.NearestForAsync(charId, text, 8);
+        return new
+        {
+            charId,
+            text,
+            backend = _net.QuantBackendText,
+            matches = matches
+                .Select(match => new
+                {
+                    term = match.Term,
+                    cosine = Math.Round(match.Cosine, 3),
+                    npmi = Math.Round(match.Npmi, 3),
+                    turns = match.Turns,
+                    via = match.Via,
+                })
+                .ToList(),
+        };
     }
 
     // ==================== 展示案（开发者展示模式） ====================
