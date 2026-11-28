@@ -461,12 +461,18 @@ export function Studio({ bridge, query, navigate, back }: ScreenProps) {
     back();
   };
 
-  const resetSubProfile = () => {
+  const resetSubProfile = async () => {
     const yes = window.confirm(
       `副设定回正\n\n把「${f.name.trim()}」的副设定退回主设定的副本？这会清空累积的当下心境与心事，主设定不受影响。`,
     );
     if (!yes) return;
-    setStatus('回正要写到角色身上：桥里还没有这个方法（characters.subProfile.reset），这次什么也没改。');
+    setStatus('');
+    try {
+      await bridge.request('characters.subProfile.reset', { charId });
+      setStatus('已回正到主设定。');
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '副设定没有回正。');
+    }
   };
 
   const talkSend = () => {
@@ -1156,7 +1162,7 @@ function StateTab({ ctx }: { ctx: Ctx }) {
           <GlassButton size="sm" onClick={() => navigate('/subProfile')}>
             看完整副设定
           </GlassButton>
-          <GlassButton size="sm" onClick={resetSubProfile}>
+          <GlassButton size="sm" onClick={() => void resetSubProfile()}>
             回正到主设定
           </GlassButton>
           <GlassButton size="sm" onClick={() => navigate('/mentalHealth')}>

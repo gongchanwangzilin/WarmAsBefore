@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { MemoryEntryRow } from '../../bridge/protocol';
 import { PageShell } from '../../components/PageShell';
 import { PageHeader, Card, Sep } from '../../components/kit';
 import type { ScreenProps } from '../types';
@@ -24,28 +25,97 @@ type MemoryTag = { name: string; subject: string; count: number };
  */
 export function MemoryManage({ bridge, navigate, back }: ScreenProps) {
   const [charName, setCharName] = useState('');
+  const [charId, setCharId] = useState('');
   const [tags, setTags] = useState<MemoryTag[]>([]);
+  const [entries, setEntries] = useState<MemoryEntryRow[]>([]);
+  const [draft, setDraft] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [note, setNote] = useState('');
   const [ticket, setTicket] = useState(0);
 
+  const load = useCallback(async () => {
+    try {
+      const roster = await bridge.request('characters.list', {});
+      const first = roster.characters[0];
+      if (!first) return;
+      setCharName(first.name);
+      setCharId(first.id);
+      // 标签与条目各查各的：其中一边读不出来，另一边照样上屏。
+      const [tagResult, memoryResult] = await Promise.allSettled([
+        bridge.request('memory.tags', { charId: first.id }),
+        bridge.request('memory.list', { charId: first.id }),
+      ]);
+      if (tagResult.status === 'fulfilled') setTags(tagResult.value.tags);
+      if (memoryResult.status === 'fulfilled') setEntries(memoryResult.value.entries);
+    } catch {
+      /* 读不到就落回空态 */
+    }
+  }, [bridge]);
+
   useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      try {
-        const roster = await bridge.request('characters.list', {});
-        const first = roster.characters[0];
-        if (!first) return;
-        if (alive) setCharName(first.name);
-        const result = await bridge.request('memory.tags', { charId: first.id });
-        if (alive) setTags(result.tags);
-      } catch {
-        /* 读不到就落回空态 */
-      }
-    };
     void load();
-    return () => {
-      alive = false;
-    };
-  }, [bridge, ticket]);
+  }, [load, ticket]);
+
+  /** 手动记一条：真的写进记忆库，回来重读这一页。 */
+  const addMemory = async () => {
+    const text = draft.trim();
+    if (!charId || text.length === 0 || adding) return;
+    setAdding(true);
+    setNote('');
+    try {
+      await bridge.request('memory.add', { charId, text });
+      setDraft('');
+      setNote('记下了。');
+      await load();
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : '这一条没有记下。');
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  /** 忘掉：真的从记忆库里删掉，所以先问一句。 */
+  const forget = async (entry: MemoryEntryRow) => {
+    if (!charId) return;
+    if (!window.confirm(`忘掉这一条？
+
+${entry.text}
+
+忘掉之后就找不回来了。`)) return;
+    setNote('');
+    try {
+      await bridge.request('memory.forget', { charId, id: entry.id });
+      setNote('忘掉了。');
+      await load();
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : '这一条没有忘掉。');
+    }
+  };
+
+  /** 创伤降温：内容保留，只把情绪强度往下压一档。 */
+  const heal = async (entry: MemoryEntryRow) => {
+    if (!charId) return;
+    setNote('');
+    try {
+      const result = await bridge.request('memory.heal', { charId, id: entry.id });
+      setNote(result.message || '淡了一些。');
+      await load();
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : '这一条没有降温。');
+    }
+  };
+
+  /** 钉成核心 / 取消核心：写的是同一条记忆的 IsCore。 */
+  const toggleCore = async (entry: MemoryEntryRow) => {
+    if (!charId) return;
+    setNote('');
+    try {
+      await bridge.request('memory.core', { charId, id: entry.id, core: !entry.core });
+      await load();
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : '这一次没有改成。');
+    }
+  };
 
   const groups = SUBJECTS.map((subject) => ({
     ...subject,
@@ -70,7 +140,11 @@ export function MemoryManage({ bridge, navigate, back }: ScreenProps) {
           <RowLine
             title="副设定（当下之我）"
             desc="主设定不可改；副设定随经历漂移，可以看对比、也可以回正到主设定。"
-            right={<GhostSm disabled>打开主设定 × 副设定对比</GhostSm>}
+            right={
+              <GhostSm onClick={() => navigate(charId ? `/subProfile?id=${encodeURIComponent(charId)}` : '/subProfile')}>
+                打开主设定 × 副设定对比
+              </GhostSm>
+            }
           />
           <Sep />
           <RowLine
@@ -153,10 +227,51 @@ export function MemoryManage({ bridge, navigate, back }: ScreenProps) {
             ))}
           </div>
 
-          <GhostSm disabled>＋ 手动加一条记忆</GhostSm>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--w-space-2)', flexWrap: 'wrap' }}>
+            <input
+              className="k-field"
+              style={{ flex: 1, minWidth: 200, fontSize: 'var(--w-size-body)' }}
+              value={draft}
+              placeholder="记一条：一句话就够，比如「她说喜欢桂花味的东西」"
+              aria-label="记一条记忆"
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void addMemory();
+              }}
+            />
+            <GhostSm onClick={() => void addMemory()}>{adding ? '正在记…' : '＋ 手动加一条记忆'}</GhostSm>
+          </div>
+          {note ? <Cap>{note}</Cap> : null}
         </div>
 
-        <Cap>还没有记得的事——多聊几句，重要的会被记下来。</Cap>
+        {entries.length === 0 ? (
+          <Cap>还没有记得的事——多聊几句，重要的会被记下来。</Cap>
+        ) : (
+          <Card tight>
+            {entries.map((entry, index) => (
+              <div key={entry.id}>
+                {index > 0 ? <Sep /> : null}
+                <RowLine
+                  title={entry.text}
+                  desc={
+                    <span style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      <span>{entry.core ? '核心记忆' : entry.trauma ? '创伤' : '记得的事'}</span>
+                      <span>{`想起过 ${entry.recallCount} 次`}</span>
+                      {entry.tags.length > 0 ? <span>{entry.tags.map((tag) => `#${tag}`).join(' ')}</span> : null}
+                    </span>
+                  }
+                  right={
+                    <span style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-1)', alignItems: 'flex-end' }}>
+                      <GhostSm onClick={() => void toggleCore(entry)}>{entry.core ? '取消核心' : '设为核心'}</GhostSm>
+                      {entry.trauma ? <GhostSm onClick={() => void heal(entry)}>让它淡一些</GhostSm> : null}
+                      <GhostSm onClick={() => void forget(entry)}>忘掉</GhostSm>
+                    </span>
+                  }
+                />
+              </div>
+            ))}
+          </Card>
+        )}
       </div>
     </PageShell>
   );

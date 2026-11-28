@@ -64,6 +64,8 @@ public sealed class WebBridge
     private readonly Modules.DataPack.SmartImporter _import;
     /// <summary>场景图：地点、场景、连线与寻路行走。</summary>
     private readonly Services.MapService _map;
+    /// <summary>人类记忆库：列条目、手动记一条、钉核心、链式回忆。</summary>
+    private readonly HumanMemoryService _human;
 
     /// <summary>一次 <c>voice.listen</c> 的取消令牌：<c>voice.cancel</c> 与它接的正是引擎自己的 StopListening。</summary>
     private CancellationTokenSource? _voiceCts;
@@ -105,7 +107,8 @@ public sealed class WebBridge
         Modules.Tools.ToolManager tools, Modules.MinecraftBridge.MaidBridgeService maid,
         PersonaMemoryService persona, BackgroundService background, SpeechService speech,
         Modules.Market.ShopService shop, Services.CloudSync.CloudSyncService cloud,
-        Modules.DataPack.SmartImporter import, Services.MapService map) : this()
+        Modules.DataPack.SmartImporter import, Services.MapService map,
+        HumanMemoryService human) : this()
     {
         _settings = settings;
         _saves = saves;
@@ -131,6 +134,7 @@ public sealed class WebBridge
         _cloud = cloud;
         _import = import;
         _map = map;
+        _human = human;
 
         // 天气轮询改的是背景服务里的场景：它一变，整份外观就重新推一次，
         // 前端天气层（web/src/lib/atmosphere.ts）据此换雨/雪/尘，不用自己猜。
@@ -307,6 +311,8 @@ public sealed class WebBridge
         "chat.openMedia" => await ChatOpenMediaAsync(p),
         "characters.list" => await CharactersListAsync(),
         "characters.get" => CharactersGet(p),
+        "characters.subProfile" => CharactersSubProfile(p),
+        "characters.subProfile.reset" => await CharactersSubProfileResetAsync(p),
         "characters.importAvatar" => await CharactersImportAvatarAsync(p),
         "character.create" => await CharacterCreateAsync(p),
         "character.save" => await CharacterSaveAsync(p),
@@ -317,6 +323,17 @@ public sealed class WebBridge
         "worldbook.list" => await WorldbookListAsync(),
         "memory.tags" => await MemoryTagsAsync(p),
         "showcases.list" => await ShowcasesListAsync(),
+        "memory.list" => await MemoryListAsync(p),
+        "memory.add" => await MemoryAddAsync(p),
+        "memory.core" => await MemoryCoreAsync(p),
+        "memory.chain" => await MemoryChainAsync(p),
+        "memory.search" => await MemorySearchAsync(p),
+        "memory.forget" => await MemoryForgetAsync(p),
+        "memory.heal" => await MemoryHealAsync(p),
+        "showcase.get" => await ShowcaseGetAsync(p),
+        "showcase.save" => await ShowcaseSaveAsync(p),
+        "showcase.create" => await ShowcaseCreateAsync(p),
+        "showcase.delete" => await ShowcaseDeleteAsync(p),
         "novels.list" => await NovelsListAsync(),
         "app.info" => AppInfoJson(),
         "pet.sfx" => PetSfx(p),
@@ -332,6 +349,8 @@ public sealed class WebBridge
         "cloud.sync" => await CloudSyncNowAsync(),
         "import.zip" => await ImportZipAsync(),
         "save.backup" => await SaveBackupAsync(),
+        "save.branch" => await SaveBranchAsync(p),
+        "save.export" => await SaveExportAsync(p),
         "app.openUrl" => await AppOpenUrlAsync(p),
         "cloud.pull" => await CloudPullAsync(p),
         "run.settings.get" => RunSettingsGet(),
@@ -1197,6 +1216,251 @@ public sealed class WebBridge
         return new { played = true, category };
     }
 
+    // ==================== 记忆（看得见、改得动） ====================
+
+    /// <summary>
+    /// <c>memory.list</c>：某个角色全部记得的事（核心记忆、创伤、普通条目一起给）。
+    /// 「记忆是能打开看的对象」是这款产品的承诺，这里就是把那一份原样交出去。
+    /// </summary>
+    private async Task<object?> MemoryListAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "memory.list 需要 {charId}。");
+        var rows = await _human.AllAsync(charId);
+        return new
+        {
+            charId,
+            entries = rows
+                .OrderByDescending(m => m.IsCore)
+                .ThenByDescending(m => m.CreatedAt)
+                .Select(m => new
+                {
+                    id = m.Id,
+                    text = m.Text,
+                    kind = m.Kind.ToString(),
+                    core = m.IsCore,
+                    trauma = m.IsTrauma,
+                    importance = m.Importance,
+                    recallCount = m.RecallCount,
+                    tags = m.Tags,
+                    createdAt = m.CreatedAt.ToString("o"),
+                })
+                .ToList(),
+        };
+    }
+
+    /// <summary><c>memory.add</c>：手动记一条（角色工作室的「追加记忆」与记忆管理都用它）。</summary>
+    private async Task<object?> MemoryAddAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        var text = OptionalText(p, "text").Trim();
+        if (charId.Length == 0 || text.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "memory.add 需要 {charId, text}。");
+
+        var before = await _human.AllAsync(charId);
+        await _human.StoreAsync(charId, text);
+        var after = await _human.AllAsync(charId);
+        var added = after.FirstOrDefault(row => before.All(old => old.Id != row.Id));
+
+        Emit("data.changed", new { what = "characters" });
+        return new { ok = true, id = added?.Id ?? "", text = added?.Text ?? text };
+    }
+
+    /// <summary><c>memory.core</c>：把某一条钉成核心记忆 / 取消。</summary>
+    private async Task<object?> MemoryCoreAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        var memoryId = OptionalText(p, "id");
+        var core = p.TryGetProperty("core", out var c) && c.ValueKind is JsonValueKind.True or JsonValueKind.False
+            && c.GetBoolean();
+        if (charId.Length == 0 || memoryId.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "memory.core 需要 {charId, id, core}。");
+        if (!await _human.SetCoreAsync(charId, memoryId, core))
+            throw new WebBridgeException("E_REJECTED", "没有这一条记忆了：先刷新再看。");
+        Emit("data.changed", new { what = "characters" });
+        return new { ok = true, id = memoryId, core };
+    }
+
+    /// <summary><c>memory.chain</c>：按一条线索链式回忆（关联词搭桥），返回命中的条目与理由。</summary>
+    private async Task<object?> MemoryChainAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        var clue = OptionalText(p, "clue").Trim();
+        if (charId.Length == 0 || clue.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "memory.chain 需要 {charId, clue}。");
+        var result = await _human.ChainSearchAsync(charId, clue);
+        return new
+        {
+            ok = true,
+            hits = result.Hits.Select(hit => new
+            {
+                id = hit.Entry.Id,
+                text = hit.Entry.Text,
+                score = hit.Score,
+                why = string.IsNullOrWhiteSpace(hit.Why) ? hit.Bridge : hit.Why,
+                depth = hit.Depth,
+            }).ToList(),
+            summary = result.Summary,
+        };
+    }
+
+    /// <summary>
+    /// <c>memory.search</c>：搜事件。走宿主自己的检索（话里、标签、联想词、情绪配比、还有日期），
+    /// 每条带回「凭什么命中」—— 用户看得见是文字、标签还是那天对上的，才知道该不该信这条。
+    /// </summary>
+    private async Task<object?> MemorySearchAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "memory.search 需要 {charId}。");
+        var query = OptionalText(p, "query");
+        var hits = await _human.SearchAsync(charId, query);
+        return new
+        {
+            charId,
+            query,
+            hits = hits.Select(hit => new
+            {
+                id = hit.Entry.Id,
+                text = hit.Entry.Text,
+                kind = hit.Entry.Kind.ToString(),
+                core = hit.Entry.IsCore,
+                trauma = hit.Entry.IsTrauma,
+                score = Math.Round(hit.Score, 2),
+                why = hit.Why,
+                tags = hit.Entry.Tags,
+                createdAt = hit.Entry.CreatedAt.ToString("o"),
+            }).ToList(),
+        };
+    }
+
+    /// <summary><c>memory.forget</c>：真的忘掉一条（<see cref="HumanMemoryService.ForgetAsync"/>）。不可恢复。</summary>
+    private async Task<object?> MemoryForgetAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        var memoryId = OptionalText(p, "id");
+        if (charId.Length == 0 || memoryId.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "memory.forget 需要 {charId, id}。");
+        if (!await _human.ForgetAsync(charId, memoryId))
+            throw new WebBridgeException("E_REJECTED", "没有这一条记忆了：先刷新再看。");
+        Emit("data.changed", new { what = "characters" });
+        return new { ok = true, id = memoryId };
+    }
+
+    /// <summary>
+    /// <c>memory.heal</c>：给一段创伤降温（记忆内容保留，只把情绪强度往下压一档）。
+    /// 设置里关了创伤疗愈时，宿主自己会拒绝并说明原因 —— 那句话原样上屏。
+    /// </summary>
+    private async Task<object?> MemoryHealAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        var memoryId = OptionalText(p, "id");
+        if (charId.Length == 0 || memoryId.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "memory.heal 需要 {charId, id}。");
+        var eventKind = OptionalText(p, "eventKind");
+        var (ok, message, stage, intensity) = await _human.HealTraumaAsync(
+            charId, memoryId, eventKind.Length > 0 ? eventKind : "陪伴");
+        if (!ok) throw new WebBridgeException("E_REJECTED", message);
+        Emit("data.changed", new { what = "characters" });
+        return new { ok = true, id = memoryId, message, stage, intensity = Math.Round(intensity, 2) };
+    }
+
+    // ==================== 展示案（开发者展示模式） ====================
+
+    /// <summary><c>showcase.get</c>：一案的全部内容（名称、主角、步骤）。</summary>
+    private async Task<object?> ShowcaseGetAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id");
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "showcase.get 需要 {id}。");
+        var script = await _showcases.GetAsync(id)
+            ?? throw new WebBridgeException("E_REJECTED", "没有这一案了：可能已经被删掉。");
+        return DescribeShowcase(script);
+    }
+
+    /// <summary>
+    /// <c>showcase.save</c>：改名 / 改说明 / 整段替换步骤。
+    /// 步骤是「整段替换」而不是逐条 patch：列表顺序与删改都在前端一次说清，宿主不会猜。
+    /// </summary>
+    private async Task<object?> ShowcaseSaveAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id");
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "showcase.save 需要 {id}。");
+        var script = await _showcases.GetAsync(id)
+            ?? throw new WebBridgeException("E_REJECTED", "没有这一案了：可能已经被删掉。");
+
+        var name = OptionalText(p, "name");
+        if (name.Length > 0) script.Name = name;
+        if (p.TryGetProperty("description", out var desc) && desc.ValueKind == JsonValueKind.String)
+            script.Description = desc.GetString() ?? script.Description;
+
+        if (p.TryGetProperty("steps", out var stepsElement) && stepsElement.ValueKind == JsonValueKind.Array)
+        {
+            var steps = new List<ShowcaseStep>();
+            foreach (var row in stepsElement.EnumerateArray())
+            {
+                var text = row.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+                var speaker = row.TryGetProperty("speaker", out var sp) ? sp.GetString() ?? "character" : "character";
+                steps.Add(new ShowcaseStep
+                {
+                    Type = "dialogue",
+                    Speaker = speaker == "user" ? "user" : "character",
+                    Text = text,
+                });
+            }
+            script.Steps = steps;
+        }
+
+        script.UpdatedAt = DateTime.UtcNow;
+        if (!await _showcases.UpsertAsync(script))
+            throw new WebBridgeException("E_BACKEND", "展示案没有写进盘：盘上那一份没动。");
+
+        Emit("data.changed", new { what = "saves" });
+        return DescribeShowcase(script);
+    }
+
+    /// <summary><c>showcase.create</c>：新建一案（空步骤），返回它的 id 供编辑页接手。</summary>
+    private async Task<object?> ShowcaseCreateAsync(JsonElement p)
+    {
+        var name = OptionalText(p, "name").Trim();
+        var script = new Models.ShowcaseScript
+        {
+            Name = name.Length > 0 ? name : "未命名的展示案",
+            UpdatedAt = DateTime.UtcNow,
+        };
+        if (!await _showcases.UpsertAsync(script))
+            throw new WebBridgeException("E_BACKEND", "展示案没有写进盘。");
+        Emit("data.changed", new { what = "saves" });
+        return new { id = script.Id, name = script.Name };
+    }
+
+    /// <summary><c>showcase.delete</c>：删掉一案。</summary>
+    private async Task<object?> ShowcaseDeleteAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id");
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "showcase.delete 需要 {id}。");
+        if (!await _showcases.DeleteAsync(id))
+            throw new WebBridgeException("E_REJECTED", "这一案本来就不在盘上。");
+        Emit("data.changed", new { what = "saves" });
+        return new { id, deleted = true };
+    }
+
+    private static object DescribeShowcase(Models.ShowcaseScript script) => new
+    {
+        id = script.Id,
+        name = script.Name,
+        description = script.Description,
+        characterId = script.CharacterId,
+        characterName = script.CharacterName,
+        backgroundPath = script.BackgroundPath,
+        updatedAt = script.UpdatedAt.ToString("o"),
+        steps = script.Steps.Select(step => new
+        {
+            type = step.Type,
+            speaker = step.Speaker,
+            text = step.Text,
+            cgPath = step.CgPath,
+        }).ToList(),
+    };
+
     // ==================== 地图 ====================
 
     /// <summary>
@@ -1294,6 +1558,53 @@ public sealed class WebBridge
     }
 
     /// <summary><c>save.backup</c>：选一个目录，把这一台机器上的存档整份备份过去。</summary>
+    /// <summary>
+    /// <c>save.branch</c>：从这一档分出一个新档（<see cref="SaveManager.BranchAsync"/>）。
+    /// 原档不动、当前进度也不打断 —— 分叉是「把这一刻留下来，然后走另一条路」。
+    /// </summary>
+    private async Task<object?> SaveBranchAsync(JsonElement p)
+    {
+        var id = ReadId(p, "save.branch");
+        var label = OptionalText(p, "label").Trim();
+        var (ok, message, newId) = await _saves.BranchAsync(id, label);
+        if (!ok) throw new WebBridgeException("E_BACKEND", message.Length > 0 ? message : "这一档没能分出分支。");
+        Emit("data.changed", new { what = "saves" });
+        return new { ok, id = newId, label = label.Length > 0 ? label : "分支存档", message };
+    }
+
+    /// <summary>
+    /// <c>save.export</c>：把这一档打包成 .wbsave（存档 JSON + 它用到的插件代码）交给系统保存对话框。
+    /// 用户取消就如实返回 cancelled，不假装导出成功。
+    /// </summary>
+    private async Task<object?> SaveExportAsync(JsonElement p)
+    {
+        var id = ReadId(p, "save.export");
+        var stream = await _saves.ExportStream(id, includePlugins: true);
+        if (stream is null) throw new WebBridgeException("E_REJECTED", "这一档的内容读不出来了，没有可导出的东西。");
+        var fileName = stream.Value.name;
+        try
+        {
+            using var ms = new MemoryStream(stream.Value.bytes);
+            var saved = await CommunityToolkit.Maui.Storage.FileSaver.Default.SaveAsync(fileName, ms, CancellationToken.None);
+            if (!saved.IsSuccessful)
+                return new { ok = false, cancelled = true, fileName, sizeLabel = "", message = "没有选保存位置，这一档没导出。" };
+            return new
+            {
+                ok = true,
+                cancelled = false,
+                fileName,
+                path = saved.FilePath,
+                sizeLabel = DataPackageService.FormatSize(stream.Value.bytes.LongLength),
+                message = $"已导出 {fileName}（{DataPackageService.FormatSize(stream.Value.bytes.LongLength)}）。",
+            };
+        }
+        catch (Exception ex)
+        {
+            App.WriteLog("WebBridge.SaveExport -> " + ex);
+            throw new WebBridgeException("E_BACKEND", "系统保存对话框没打开：" + ex.Message);
+        }
+    }
+
     private async Task<object?> SaveBackupAsync()
     {
         var picked = await CommunityToolkit.Maui.Storage.FolderPicker.Default.PickAsync(CancellationToken.None);
@@ -2441,6 +2752,59 @@ public sealed class WebBridge
         if (local.Date == today) return local.ToString("HH:mm");
         if (local.Date == today.AddDays(-1)) return "昨天";
         return local.Year == today.Year ? local.ToString("M月d日") : local.ToString("yyyy/M/d");
+    }
+
+    /// <summary>
+    /// <c>characters.subProfile</c>：主设定 × 副设定对比（<see cref="CharacterSubProfileService.Compare"/>）。
+    /// 没有这个角色时如实返回 exists=false，而不是给一屏「（空）」装作读到了。
+    /// </summary>
+    private object? CharactersSubProfile(JsonElement p)
+    {
+        var service = Application.Current?.Handler?.MauiContext?.Services?
+            .GetService(typeof(CharacterSubProfileService)) as CharacterSubProfileService;
+        if (service is null) throw new WebBridgeException("E_BACKEND", "副设定服务没有注册到 DI，读不了对比。");
+        var charId = OptionalText(p, "charId");
+        var c = service.Compare(charId);
+        if (c is null) return new { exists = false, charId };
+        return new
+        {
+            exists = true,
+            charId,
+            name = c.MainName,
+            mainPersonality = c.MainPersonality,
+            mainDescription = c.MainDescription,
+            subPersonality = c.SubPersonality,
+            subDescription = c.SubDescription,
+            tone = c.Tone,
+            notes = c.Notes,
+            driftCount = c.DriftCount,
+            lastReason = c.LastReason,
+            updatedAt = c.UpdatedAt.ToString("o"),
+            history = c.History
+                .OrderByDescending(h => h.At)
+                .Select(h => new
+                {
+                    at = h.At.ToString("o"),
+                    reason = h.Reason,
+                    tone = h.Tone,
+                    notes = h.Notes,
+                })
+                .ToList(),
+        };
+    }
+
+    /// <summary><c>characters.subProfile.reset</c>：副设定回正到主设定的副本（副设定自己的心境、心事、留影一起清空）。</summary>
+    private async Task<object?> CharactersSubProfileResetAsync(JsonElement p)
+    {
+        var service = Application.Current?.Handler?.MauiContext?.Services?
+            .GetService(typeof(CharacterSubProfileService)) as CharacterSubProfileService;
+        if (service is null) throw new WebBridgeException("E_BACKEND", "副设定服务没有注册到 DI，回正不了。");
+        var charId = OptionalText(p, "charId");
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "characters.subProfile.reset 需要 {charId}。");
+        if (!await service.ResetAsync(charId))
+            throw new WebBridgeException("E_REJECTED", "没有这个角色了：副设定没有回正。");
+        Emit("data.changed", new { what = "characters" });
+        return new { ok = true, charId };
     }
 
     /// <summary><c>characters.list</c>：角色库真表。桥不搬密钥与文件路径以外的私密字段。</summary>

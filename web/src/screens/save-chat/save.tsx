@@ -153,6 +153,29 @@ export function Save({ bridge, navigate, back }: ScreenProps) {
     }
   };
 
+  /** 分支：给这一档起个名字，分出去的是同一刻的副本，原档不动。 */
+  const branch = async (slot: Slot) => {
+    const label = window.prompt(`从「${slot.label}」分出一支，新档叫什么？`, `${slot.label} · 另一条路`);
+    if (label === null) return;
+    try {
+      const result = await bridge.request('save.branch', { id: slot.id, label: label.trim() });
+      setNote(result.message || `已分出：${result.label}`);
+      setTicket((n) => n + 1);
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : '这一档没能分出分支。');
+    }
+  };
+
+  /** 导出：打包成 .wbsave 交给系统保存对话框；用户取消就直说没导出。 */
+  const exportSlot = async (slot: Slot) => {
+    try {
+      const result = await bridge.request('save.export', { id: slot.id });
+      setNote(result.message || (result.cancelled ? '没有选保存位置，这一档没导出。' : `已导出 ${result.fileName}`));
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : '这一档没有导出。');
+    }
+  };
+
   const remove = async (slot: Slot) => {
     const loaded = slot.id === run.saveId;
     const warn = loaded
@@ -242,8 +265,8 @@ export function Save({ bridge, navigate, back }: ScreenProps) {
                     {slot.historyNote ? <span className="sc-slot__note">{slot.historyNote}</span> : null}
                     <div className="sc-slot__acts">
                       <TextBtn onClick={() => void rename(slot)}>重命名</TextBtn>
-                      <TextBtn disabled>分支</TextBtn>
-                      <TextBtn disabled>导出</TextBtn>
+                      <TextBtn onClick={() => void branch(slot)}>分支</TextBtn>
+                      <TextBtn onClick={() => void exportSlot(slot)}>导出</TextBtn>
                       <TextBtn onClick={() => navigate(`/saveRules?id=${encodeURIComponent(slot.id)}`)}>权限</TextBtn>
                       <TextBtn onClick={() => void remove(slot)}>删除</TextBtn>
                     </div>

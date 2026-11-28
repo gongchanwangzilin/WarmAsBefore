@@ -155,6 +155,122 @@ export type SettingEdit =
   | { key: 'story.autoSave'; value: boolean }
   | { key: 'language.locale'; value: SettingsValues['language']['locale'] };
 
+/** 一条记得的事（C# 的 HumanMemoryEntry，取页面上用得到的字段）。 */
+/**
+ * 主设定 × 副设定对比（C# 的 Comparison 投影）。
+ * 没有这个角色时只有一个 exists=false：宁可少给一屏，也不给一屏「（空）」装作读到了。
+ */
+export type SubProfileView =
+  | { exists: false; charId: string }
+  | {
+      exists: true;
+      charId: string;
+      name: string;
+      mainPersonality: string;
+      mainDescription: string;
+      subPersonality: string;
+      subDescription: string;
+      tone: string;
+      notes: string[];
+      driftCount: number;
+      lastReason: string;
+      updatedAt: string;
+      history: { at: string; reason: string; tone: string; notes: string[] }[];
+    };
+
+/** 关系网里的一个点（坐标已摊到 900×600 的画布上）。 */
+export type GraphNodeRow = {
+  id: string;
+  label: string;
+  kind: string;
+  kindText: string;
+  net: string;
+  x: number;
+  y: number;
+  depth: number;
+  salience: number;
+  source: string;
+};
+
+/** 关系网里的一条联系。 */
+export type GraphEdgeRow = { from: string; to: string; kind: string; kindText: string; weight: number; source: string };
+
+/** 一片网：TA 脑子里挨得最近的一坨概念。 */
+export type GraphNetRow = {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  radius: number;
+  count: number;
+  dominant: string;
+  isLoose: boolean;
+};
+
+/** 关系网的参数模型（这张网怎么算）。 */
+export type GraphParams = {
+  k: number;
+  fan: number;
+  hop: number;
+  halfLife: number;
+  permanent: number;
+  floor: number;
+};
+
+/** 一次取网：节点、边、分片、参数、底账计数。 */
+export type GraphView = {
+  charId: string;
+  canvas: { width: number; height: number };
+  nodes: GraphNodeRow[];
+  edges: GraphEdgeRow[];
+  nets: GraphNetRow[];
+  hidden: number;
+  params: GraphParams;
+  stats: { turns: number; terms: number; pairs: number; backend: string; links: number };
+};
+
+/** 量化模型找到的一行：像不像（余弦）、有没有共现证据（nPMI）、见过几轮、靠哪个词算的。 */
+export type QuantMatchRow = { term: string; cosine: number; npmi: number; turns: number; via: string };
+
+export type MemorySearchHit = {
+  id: string;
+  text: string;
+  kind: string;
+  core: boolean;
+  trauma: boolean;
+  score: number;
+  why: string;
+  tags: string[];
+  createdAt: string;
+};
+
+export type MemoryEntryRow = {
+  id: string;
+  text: string;
+  kind: string;
+  core: boolean;
+  trauma: boolean;
+  importance: number;
+  recallCount: number;
+  tags: string[];
+  createdAt: string;
+};
+
+/** 展示案的一步（C# 的 ShowcaseStep，Web 端只编辑对话）。 */
+export type ShowcaseStepRow = { type: string; speaker: string; text: string; cgPath: string };
+
+/** 一整案。 */
+export type ShowcaseScript = {
+  id: string;
+  name: string;
+  description: string;
+  characterId: string;
+  characterName: string;
+  backgroundPath: string;
+  updatedAt: string;
+  steps: ShowcaseStepRow[];
+};
+
 /** 地图里的一页场景（C# 的 MapScene，只取画面上用得到的字段）。 */
 export type MapSceneRow = {
   id: string;
@@ -302,6 +418,42 @@ export type Requests = {
   'cloud.sync': { params: Record<string, never>; result: { ok: boolean; message: string } };
   /** 试听桌宠音效：tap / typing / purr（走桌宠自己的播放通道）。 */
   'pet.sfx': { params: { category: 'tap' | 'typing' | 'purr' }; result: { played: boolean; category: string } };
+  /** 记忆：列全部 / 手动记一条 / 钉核心 / 链式回忆。 */
+  /** 存档：分一档（原档不动）与导出一档（.wbsave 走系统保存对话框）。 */
+  'save.branch': { params: { id: string; label?: string }; result: { ok: boolean; id: string; label: string; message: string } };
+  'save.export': {
+    params: { id: string };
+    result: { ok: boolean; cancelled: boolean; fileName: string; path?: string; sizeLabel: string; message: string };
+  };
+  'memory.list': { params: { charId: string }; result: { charId: string; entries: MemoryEntryRow[] } };
+  'memory.add': { params: { charId: string; text: string }; result: { ok: boolean; id: string; text: string } };
+  'memory.core': {
+    params: { charId: string; id: string; core: boolean };
+    result: { ok: boolean; id: string; core: boolean };
+  };
+  /** 搜事件：宿主检索（话里 / 标签 / 联想 / 情绪 / 日期），每条带回命中理由。 */
+  'memory.search': {
+    params: { charId: string; query?: string };
+    result: { charId: string; query: string; hits: MemorySearchHit[] };
+  };
+  /** 忘掉一条（不可恢复）与给一段创伤降温（内容保留，情绪强度下调）。 */
+  'memory.forget': { params: { charId: string; id: string }; result: { ok: boolean; id: string } };
+  'memory.heal': {
+    params: { charId: string; id: string; eventKind?: string };
+    result: { ok: boolean; id: string; message: string; stage: number; intensity: number };
+  };
+  'memory.chain': {
+    params: { charId: string; clue: string };
+    result: { ok: boolean; hits: { id: string; text: string; score: number; why: string; depth: number }[]; summary: string };
+  };
+  /** 展示案：读一案 / 保存（改名与整段替换步骤）/ 新建 / 删除。 */
+  'showcase.get': { params: { id: string }; result: ShowcaseScript };
+  'showcase.save': {
+    params: { id: string; name?: string; description?: string; steps?: { speaker: string; text: string }[] };
+    result: ShowcaseScript;
+  };
+  'showcase.create': { params: { name?: string }; result: { id: string; name: string } };
+  'showcase.delete': { params: { id: string }; result: { id: string; deleted: boolean } };
   /** 整张场景图：地点 → 场景、连线、当前位置。 */
   'map.state': {
     params: Record<string, never>;
@@ -565,6 +717,28 @@ export type Requests = {
       }[];
     };
   };
+  /** 关系网：取整张网、原始 JSON、补线、连/断/调权重、忘掉一个点、存参数、量化检索。 */
+  'memory.graph': { params: { charId: string }; result: GraphView };
+  'memory.graph.json': { params: { charId: string }; result: { charId: string; json: string } };
+  'memory.graph.weave': { params: { charId: string }; result: { charId: string; written: number } };
+  'memory.graph.link': {
+    params: { charId: string; fromId: string; toId: string; kind?: string };
+    result: { ok: boolean; fromId: string; toId: string; kind: string; kindText: string };
+  };
+  'memory.graph.unlink': {
+    params: { charId: string; fromId: string; toId: string };
+    result: { ok: boolean; fromId: string; toId: string; message: string };
+  };
+  'memory.graph.weight': {
+    params: { charId: string; fromId: string; toId: string; weight: number };
+    result: { ok: boolean; fromId: string; toId: string; weight: number };
+  };
+  'memory.graph.forget': { params: { charId: string; nodeId: string }; result: { ok: boolean; nodeId: string } };
+  'memory.graph.params': { params: { charId: string } & Partial<GraphParams>; result: { ok: boolean; params: GraphParams } };
+  'memory.graph.quant': {
+    params: { charId: string; text: string };
+    result: { charId: string; text: string; backend: string; matches: QuantMatchRow[] };
+  };
   /** 开发者展示案。 */
   'showcases.list': {
     params: Record<string, never>;
@@ -611,6 +785,9 @@ export type Requests = {
     params: Record<string, never>;
     result: { characters: CharacterRow[] };
   };
+  /** 主设定 × 副设定：读对比、副设定回正。 */
+  'characters.subProfile': { params: { charId: string }; result: SubProfileView };
+  'characters.subProfile.reset': { params: { charId: string }; result: { ok: boolean; charId: string } };
   'characters.importAvatar': {
     params: { id: string };
     result: { canceled: boolean; avatarUrl: string };

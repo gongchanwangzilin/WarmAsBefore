@@ -150,7 +150,152 @@ const MOCK_MAP = {
   transits: [] as { id: string; x: number; y: number }[],
 };
 
+/** 假展示案：一条示例，编辑页在浏览器里也能保存到内存。 */
+const MOCK_SHOWCASE = {
+  id: 'sh-demo',
+  name: '雨夜的第一次谈心',
+  description: '',
+  characterId: '',
+  characterName: '沈砚',
+  backgroundPath: '',
+  updatedAt: new Date('2026-11-26T21:00:00Z').toISOString(),
+  steps: [
+    { type: 'dialogue', speaker: 'character', text: '你回来啦。伞放门口，别把水带进来。', cgPath: '' },
+    { type: 'dialogue', speaker: 'user', text: '嗯。今天有点冷。', cgPath: '' },
+  ],
+};
+
+/** 假记忆库：三条真实感的条目，让记忆页在浏览器里也有东西可看、可钉核心。 */
+const MOCK_MEMORY = [
+  { id: 'm1', text: '那天下雨，你把伞往我这边偏了一路。', kind: 'Event', core: true, trauma: false, importance: 0.86, recallCount: 3, tags: ['雨天', '我们'], createdAt: '2026-11-20T10:00:00Z' },
+  { id: 'm2', text: '你说过喜欢桂花味的东西。', kind: 'Event', core: false, trauma: false, importance: 0.55, recallCount: 1, tags: ['喜好'], createdAt: '2026-11-22T09:00:00Z' },
+  { id: 'm3', text: '第一次一起煮面，盐放多了。', kind: 'Event', core: false, trauma: false, importance: 0.62, recallCount: 2, tags: ['厨房'], createdAt: '2026-11-24T21:00:00Z' },
+];
+
+/** 假关系网：两片（「雨天」与「厨房」），坐标已经摊在 900×600 的画布上。 */
+const MOCK_GRAPH = {
+  nodes: [
+    { id: 'w:雨天', label: '雨天', kind: 'Word', kindText: '词', net: '雨天', x: 250, y: 200, depth: 0, salience: 0.62, source: 'auto' },
+    { id: 'p:你', label: '你', kind: 'Person', kindText: '人', net: '雨天', x: 400, y: 150, depth: 1, salience: 0.9, source: 'auto' },
+    { id: 'm1', label: '那天下雨，你把伞往我这边偏了一路。', kind: 'Memory', kindText: '记得的事', net: '雨天', x: 360, y: 320, depth: 1, salience: 0.7, source: 'auto' },
+    { id: 't:伞', label: '伞', kind: 'Thing', kindText: '东西', net: '雨天', x: 180, y: 330, depth: 2, salience: 0.4, source: 'auto' },
+    { id: 'w:厨房', label: '厨房', kind: 'Place', kindText: '地点', net: '厨房', x: 680, y: 300, depth: 0, salience: 0.5, source: 'auto' },
+    { id: 'm3', label: '第一次一起煮面，盐放多了。', kind: 'Memory', kindText: '记得的事', net: '厨房', x: 760, y: 420, depth: 1, salience: 0.55, source: 'auto' },
+    { id: 'e:抱歉', label: '抱歉', kind: 'Emotion', kindText: '情绪', net: '厨房', x: 640, y: 460, depth: 2, salience: 0.35, source: 'human' },
+  ],
+  edges: [
+    { from: 'w:雨天', to: 'p:你', kind: 'Associated', kindText: '联系', weight: 8.4, source: 'auto' },
+    { from: 'w:雨天', to: 'm1', kind: 'Associated', kindText: '联系', weight: 6.1, source: 'auto' },
+    { from: 'w:雨天', to: 't:伞', kind: 'Spatial', kindText: '在一处', weight: 4.2, source: 'auto' },
+    { from: 'w:厨房', to: 'm3', kind: 'Associated', kindText: '联系', weight: 5.3, source: 'auto' },
+    { from: 'm3', to: 'e:抱歉', kind: 'Emotional', kindText: '连着情绪', weight: 3.1, source: 'human' },
+    { from: 'm1', to: 'w:厨房', kind: 'Temporal', kindText: '先后', weight: 0.9, source: 'auto' },
+  ],
+  nets: [
+    { id: 'n1', name: '雨天', x: 300, y: 260, radius: 170, count: 4, dominant: '词', isLoose: false },
+    { id: 'n2', name: '厨房', x: 700, y: 380, radius: 140, count: 3, dominant: '地点', isLoose: false },
+  ],
+};
+
+/** 假角色库：一个人，够让记忆 / 关系网 / 名册这些「以角色为主语」的页有主语。 */
+const MOCK_CHARACTERS = [
+  {
+    id: 'demo',
+    name: '沈砚',
+    nickname: '小砚',
+    gender: '女',
+    age: 24,
+    catchphrase: '你回来啦。',
+    avatar: '',
+    avatarUrl: '',
+    spriteCount: 0,
+    outfits: [] as string[],
+    currentSpriteUrl: '',
+    affection: 620,
+    trust: 540,
+    energy: 78,
+  },
+];
+
 const handlers = {
+  'characters.list': () => ({ characters: MOCK_CHARACTERS.map((row) => ({ ...row })) }),
+  'memory.graph': () => ({
+    charId: 'demo',
+    canvas: { width: 900, height: 600 },
+    nodes: MOCK_GRAPH.nodes.map((row) => ({ ...row })),
+    edges: MOCK_GRAPH.edges.map((row) => ({ ...row })),
+    nets: MOCK_GRAPH.nets.map((row) => ({ ...row })),
+    hidden: 0,
+    params: { k: 8, fan: 1, hop: 0.55, halfLife: 60, permanent: 0.3, floor: 0.02 },
+    stats: { turns: 42, terms: 61, pairs: 118, backend: '本地统计（nPMI + 语境向量）', links: 6 },
+  }),
+  'memory.graph.json': () => ({ charId: 'demo', json: JSON.stringify({ nodes: MOCK_GRAPH.nodes, edges: MOCK_GRAPH.edges }, null, 2) }),
+  'memory.graph.weave': () => ({ charId: 'demo', written: 0 }),
+  'memory.graph.link': (params: Params<'memory.graph.link'>) => ({
+    ok: true,
+    fromId: params.fromId,
+    toId: params.toId,
+    kind: params.kind || 'Associated',
+    kindText: '联系',
+  }),
+  'memory.graph.unlink': (params: Params<'memory.graph.unlink'>) => ({
+    ok: true,
+    fromId: params.fromId,
+    toId: params.toId,
+    message: '断开了。',
+  }),
+  'memory.graph.weight': (params: Params<'memory.graph.weight'>) => ({
+    ok: true,
+    fromId: params.fromId,
+    toId: params.toId,
+    weight: params.weight,
+  }),
+  'memory.graph.forget': (params: Params<'memory.graph.forget'>) => ({ ok: true, nodeId: params.nodeId }),
+  'memory.graph.params': (params: Params<'memory.graph.params'>) => ({
+    ok: true,
+    params: { k: params.k ?? 8, fan: params.fan ?? 1, hop: params.hop ?? 0.55, halfLife: params.halfLife ?? 60, permanent: params.permanent ?? 0.3, floor: params.floor ?? 0.02 },
+  }),
+  'memory.graph.quant': (params: Params<'memory.graph.quant'>) => ({
+    charId: params.charId,
+    text: params.text,
+    backend: '本地统计（nPMI + 语境向量）',
+    matches: [
+      { term: '下雨', cosine: 0.81, npmi: 0.42, turns: 9, via: '雨天' },
+      { term: '伞', cosine: 0.74, npmi: 0.51, turns: 6, via: '雨天' },
+    ],
+  }),
+  'characters.subProfile': () => ({
+    exists: true,
+    charId: 'demo',
+    name: '沈砚',
+    mainPersonality: '话不多，先做事；答应过的事会一直记得。',
+    mainDescription: '在旧城区开一家小书店，二楼住人。',
+    subPersonality: '话不多，先做事；这阵子更愿意把担心说出口。',
+    subDescription: '在旧城区开一家小书店，二楼住人。雨停之后会把窗开着。',
+    tone: '安静的松弛，带一点提防',
+    notes: ['怕对方把伞偏过来太多次', '想在冬天前修好暖炉'],
+    driftCount: 2,
+    lastReason: '一起淋雨回家',
+    updatedAt: new Date('2026-11-26T21:00:00Z').toISOString(),
+    history: [
+      { at: new Date('2026-11-24T20:10:00Z').toISOString(), reason: '煮糊了一锅面', tone: '有点抱歉', notes: ['记住下次水开再下面'] },
+      { at: new Date('2026-11-20T10:30:00Z').toISOString(), reason: '一起淋雨回家', tone: '安静', notes: [] },
+    ],
+  }),
+  'characters.subProfile.reset': () => ({ ok: true, charId: 'demo' }),
+  'showcases.list': () => ({
+    showcases: [
+      {
+        id: MOCK_SHOWCASE.id,
+        name: MOCK_SHOWCASE.name,
+        description: MOCK_SHOWCASE.description,
+        characterName: MOCK_SHOWCASE.characterName,
+        steps: MOCK_SHOWCASE.steps.length,
+        backgroundUrl: '',
+        updatedAt: MOCK_SHOWCASE.updatedAt,
+      },
+    ],
+  }),
   'ui.tokens': () => ({ tokens: MOCK_TOKENS, theme: 'light' as const }),
   'palette.swatches': () => ({
     presets: MOCK_PRESETS,
@@ -188,6 +333,109 @@ const handlers = {
   'save.backup': () => ({ ok: false, cancelled: true, count: 0, message: '浏览器里的假后端不能选目录。' }),
   'cloud.sync': () => ({ ok: false, message: '浏览器里的假后端没有云存档。' }),
 
+  'save.branch': (params: Params<'save.branch'>) => ({
+    ok: true,
+    id: 's' + Math.random().toString(36).slice(2, 8),
+    label: params.label || '分支存档',
+    message: '分出来了。',
+  }),
+  'save.export': (params: Params<'save.export'>) => ({
+    ok: true,
+    cancelled: false,
+    fileName: `存档_${params.id}.wbsave`,
+    sizeLabel: '128 KB',
+    message: '已导出。',
+  }),
+  'memory.tags': () => ({
+    tags: [
+      { name: '雨天', subject: 'event', count: 3 },
+      { name: '喜好', subject: 'talk', count: 2 },
+      { name: '厨房', subject: 'place', count: 1 },
+    ],
+  }),
+  'memory.list': () => ({ charId: 'demo', entries: MOCK_MEMORY.map((row) => ({ ...row })) }),
+  'memory.add': (params: Params<'memory.add'>) => {
+    const row = {
+      id: 'm' + (MOCK_MEMORY.length + 1),
+      text: params.text,
+      kind: 'Event',
+      core: false,
+      trauma: false,
+      importance: 0.5,
+      recallCount: 0,
+      tags: [],
+      createdAt: new Date().toISOString(),
+    };
+    MOCK_MEMORY.unshift(row);
+    return { ok: true, id: row.id, text: row.text };
+  },
+  'memory.core': (params: Params<'memory.core'>) => {
+    const hit = MOCK_MEMORY.find((row) => row.id === params.id);
+    if (!hit) throw { code: 'E_REJECTED' as const, message: '没有这一条记忆了。' };
+    hit.core = params.core;
+    return { ok: true, id: params.id, core: params.core };
+  },
+  'memory.search': (params: Params<'memory.search'>) => {
+    const q = (params.query || '').trim();
+    const hits = MOCK_MEMORY.filter(
+      (row) => q.length === 0 || row.text.includes(q) || row.tags.some((tag) => tag.includes(q)),
+    ).map((row) => ({
+      id: row.id,
+      text: row.text,
+      kind: row.kind,
+      core: row.core,
+      trauma: row.trauma,
+      score: 3 + row.importance,
+      why: '话里说到',
+      tags: row.tags,
+      createdAt: row.createdAt,
+    }));
+    return { charId: params.charId, query: q, hits };
+  },
+  'memory.forget': (params: Params<'memory.forget'>) => {
+    const at = MOCK_MEMORY.findIndex((row) => row.id === params.id);
+    if (at >= 0) MOCK_MEMORY.splice(at, 1);
+    return { ok: true, id: params.id };
+  },
+  'memory.heal': (params: Params<'memory.heal'>) => ({
+    ok: true,
+    id: params.id,
+    message: '情绪淡了一些，这件事本身还在。',
+    stage: 1,
+    intensity: 0.6,
+  }),
+  'memory.chain': (params: Params<'memory.chain'>) => {
+    const q = params.clue;
+    const hits = MOCK_MEMORY.filter((row) => row.text.includes(q) || row.tags.some((tag) => tag.includes(q))).map((row) => ({
+      id: row.id,
+      text: row.text,
+      score: 0.8,
+      why: '字面对上',
+      depth: 1,
+    }));
+    return { ok: true, hits, summary: hits.length > 0 ? '' : '没有想起与这句话有关的条目。' };
+  },
+  'showcase.get': () => ({ ...MOCK_SHOWCASE, steps: MOCK_SHOWCASE.steps.map((step) => ({ ...step })) }),
+  'showcase.save': (params: Params<'showcase.save'>) => {
+    if (params.name) MOCK_SHOWCASE.name = params.name;
+    if (params.steps) {
+      MOCK_SHOWCASE.steps = params.steps.map((step) => ({
+        type: 'dialogue',
+        speaker: step.speaker,
+        text: step.text,
+        cgPath: '',
+      }));
+    }
+    MOCK_SHOWCASE.updatedAt = new Date().toISOString();
+    return { ...MOCK_SHOWCASE, steps: MOCK_SHOWCASE.steps.map((step) => ({ ...step })) };
+  },
+  'showcase.create': (params: Params<'showcase.create'>) => {
+    MOCK_SHOWCASE.id = 'sh-' + Math.random().toString(36).slice(2, 8);
+    MOCK_SHOWCASE.name = params.name || '未命名的展示案';
+    MOCK_SHOWCASE.steps = [];
+    return { id: MOCK_SHOWCASE.id, name: MOCK_SHOWCASE.name };
+  },
+  'showcase.delete': (params: Params<'showcase.delete'>) => ({ id: params.id, deleted: true }),
   'map.state': () => ({
     ...MOCK_MAP,
     locations: MOCK_MAP.locations.map((loc) => ({ ...loc, scenes: loc.scenes.map((sc) => ({ ...sc })) })),
