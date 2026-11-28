@@ -55,10 +55,14 @@
 | 43 | 一页里 `Promise.all` 并发读两条互不依赖的表，其中一条失败就把另一条也吞掉（记忆页的标签读不出来，条目跟着空白） | 本轮 | — | **本轮已修** | 记忆管理改成 `Promise.allSettled`，标签与条目各上各的屏 |
 | 44 | C# 匿名对象里写 `params = …` 直接编译不过：`params` 是关键字 | 本轮 | — | **本轮已修** | 关系网响应里改用 `@params = …`（JSON 里仍是 `params`）。这类错只有 `dotnet build` 拦得住，tsc 一片绿 |
 | 45 | 主界面聊天里「文件 / 表情」两颗钮点不动，而 Web 端主聊天是纯文本的，附件根本没有渲染位 | 复刻期 | — | **本轮已修** | 摘掉这两颗（手机端已有真附件通道 `chat.attach`）；摸头 / 抱抱 / 亲吻接上 `game.touch`，好感点数与一条「值得记住」都真落盘 |
+| 46 | 形象包整页是静态复刻：包列表、合成图、绑定都是画出来的，zip 导入与动作导入没有入口 | 复刻期 | — | **本轮已接真后端** | `figures.list|preview|import|delete|bind|unbind|motion.importFrames|motion.importVideo|generate`；渲染缓存在包目录 `.cache/`，转成 `assets/figures/…` 相对路径挂到 `wab.assets`。浏览器实测：选择角色显示「绑着 figure_maid」、包卡片与帧数都在 |
+| 47 | 创建地图十颗钮全是 Inert：检索、取片、导入、背景、Key、JSON 一条都没接 | 复刻期 | — | **本轮已接真后端** | `map.search|build|adopt|importJson|exportJson|background.fill|amapKey.set`；取片数完才允许导入，导入走 `AdoptAsync`（会覆盖当前图，界面上写明） |
+| 48 | 取景页三颗钮（导入照片 / 打开取景包 / 导出取景包）与「记上这组绑定」全点不动 | 复刻期 | — | **本轮已接真后端** | `map.photos.list|import|bind|remove` + `map.captures.export|import`；街道绑定用 `MapEdge.RoadName`（不是 `Road`，那是路种），跨层错绑由 `ValidatePhotoBinding` 拦下并原话上屏 |
+| 49 | 流程图整页规则是本地数组：新建/改名/启停/删除都只在这个页面，试跑没有方法 | 复刻期 | — | **本轮已接真后端** | `flows.list|run|save|delete`；试跑走 `FlowService.RunRuleAsync`（与游戏内触发同一条路）。心理状况 `mental.list|set|remove`、桌宠 `pet.studio.state|generate|cancel` 也一起接上 |
 
 ## 统计
 
-- 共 **45** 条。已修/已守 **39** 条，其中本轮修掉 **25** 条（#10 #11 #14 #15 #16 #17 #26–#45 里除 #30 以外的全部）。
+- 共 **49** 条。已修/已守 **43** 条，其中本轮修掉 **29** 条（#10 #11 #14 #15 #16 #17 #26–#49 里除 #30 以外的全部）。
 - **仍未完成 0** 条机械项；**潜伏 1** 条（#12 胶囊回潮），**未验证 3** 条（#18 #19 #20，要跑应用才敢下结论）。
 - 可复现的机械检查：`npm run check`（结构守卫，见 #33）已覆盖 #26 #28 #29 的成因与 #30；
   其余三条仍靠手跑：
