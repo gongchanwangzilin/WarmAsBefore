@@ -299,7 +299,7 @@ public partial class WebShellPage : ContentPage
             view.Settings.SetSupportZoom(false);
             view.Settings.BuiltInZoomControls = false;
             view.Settings.DisplayZoomControls = false;
-            view.Settings.SetTextZoom(100);
+            view.Settings.TextZoom = 100;
             view.LongClickable = false;
             view.HapticFeedbackEnabled = false;
             view.OverScrollMode = Android.Views.OverScrollMode.Never;

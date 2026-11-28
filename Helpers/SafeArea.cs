@@ -80,7 +80,10 @@ public static class SafeArea
         var insets = decor?.RootWindowInsets;
         if (decor is null || insets is null) return (0, 0);
 
-        var density = element.Density > 0 ? element.Density : (decor.Context?.Resources?.DisplayMetrics?.Density ?? 1);
+        // 密度只能问平台控件要：Android 这一侧没有 VisualElement.Density 这种东西。
+        var density = (element.Handler?.PlatformView as Android.Views.View)?.Context?.Resources?.DisplayMetrics?.Density
+                      ?? decor.Context?.Resources?.DisplayMetrics?.Density
+                      ?? 1;
         if (density <= 0) density = 1;
 
         int pxTop, pxBottom;

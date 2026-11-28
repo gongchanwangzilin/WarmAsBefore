@@ -1,3 +1,16 @@
+# 温暖如初 v1.66.1
+
+承接 1.66.0，只修一件事：**Android 版编不过**。
+
+## 平台专属 API 出了 Windows 分支
+- `Helpers/SafeArea.cs` 在 Android 分支里读了 `VisualElement.Density` —— 那是 Windows 侧才有的属性，Android 编译器直接报 `CS1061`。改成向平台控件要密度（`Handler.PlatformView` 的 `DisplayMetrics.Density`，拿不到再退到窗口上下文）。
+- `Views/Web/WebShellPage.xaml.cs` 调了 `WebSettings.SetTextZoom(100)`，Android 的 `WebSettings` 上是 `TextZoom` 属性，没有这个方法。改成属性赋值。
+- 两条都是「Windows 能编过、Android 编不过」，所以本地 `dotnet build -f net10.0-windows…` 一直是绿的；这次是 CI 的 Android 流水线把它抓出来的。
+
+功能与 1.66.0 完全相同，没有别的改动。
+
+---
+
 # 温暖如初 v1.66.0
 
 本版把 Web 前端壳里剩下的「点了没反应」「点了回假成功」「读失败就当没有数据」全部换掉：六处长期灰着的入口接上真后端，场景工坊从只能看变成能改，聊天记录能从旧客户端导进来。所有失败现在都会原话上屏，不再有任何一处把异常吃成空表。
