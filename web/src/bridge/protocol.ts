@@ -1147,6 +1147,60 @@ export type Requests = {
       worlds: { id: string; title: string; description: string; mode: string; characters: number; createdAt: string }[];
     };
   };
+  /** 开一局（默认五子棋）；棋盘、AI 问候、记谱都在宿主 MiniGameEngine 里。 */
+  'game.start': {
+    params: { kind?: string; charId?: string };
+    result: { ok: boolean; kind: string; message: string; board: GameBoardView };
+  };
+  /** 落子/走子：{r,c} 0 起；走子时再加 fromR/fromC。回引擎原话与新棋盘。 */
+  'game.move': {
+    params: { r: number; c: number; fromR?: number; fromC?: number };
+    result: { ok: boolean; message: string; board: GameBoardView };
+  };
+  /** 让 TA 撩一句。 */
+  'game.taunt': { params: Record<string, never>; result: { ok: boolean; message: string } };
+  /** 认输，AI 给一句收场话。 */
+  'game.concede': { params: Record<string, never>; result: { ok: boolean; message: string; board: GameBoardView } };
+  /** 棋盘边随口聊一句。 */
+  'game.chat': { params: { text: string }; result: { ok: boolean; message: string } };
+  /** 官方通道（QQ / 微信）现在连不连得上、配置齐不齐 —— 全是设置里的真值。 */
+  'realchat.status': { params: Record<string, never>; result: RealChatStatus };
+  /** 照官方通道试一次连接，原话返回。 */
+  'realchat.test': { params: Record<string, never>; result: { ok: boolean; message: string; status: string } };
+  /** 改完设置后重新接入一次。 */
+  'realchat.apply': { params: Record<string, never>; result: { ok: boolean; status: string; message: string } };
+  /** 点名：给勾选的角色定初始位置并加进微信好友，第一位作为这一局主角。 */
+  'characters.forceCast': {
+    params: { ids: string[]; sceneId?: string };
+    result: { ok: boolean; firstId: string; sceneId: string; characters: { id: string; name: string }[]; message: string };
+  };
+  /** 登记表里已经装好的模型（含失败原因）+ 现在有没有在跑部署。 */
+  'model.list': {
+    params: Record<string, never>;
+    result: {
+      deploying: boolean;
+      models: {
+        id: string;
+        name: string;
+        kind: string;
+        source: string;
+        installPath: string;
+        status: string;
+        lastError: string;
+        bytes: number;
+        addedAt: string;
+      }[];
+    };
+  };
+  /** 下载 → 校验 → 解压 → 登记；进度走 model.deploy.progress 事件。同一时刻只跑一次。 */
+  'model.deploy': {
+    params: { name: string; kind: string; source: string; installPath: string; checksum?: string };
+    result: { ok: boolean; id: string; message: string };
+  };
+  /** 取消正在跑的那一次部署。 */
+  'model.deploy.cancel': { params: Record<string, never>; result: { ok: boolean; message: string } };
+  /** 从登记表移除一份模型，并删掉它的安装目录。 */
+  'model.remove': { params: { id: string }; result: { ok: boolean; id: string; message: string } };
   /** 场景库：宿主 SceneDirector.Library 那一份 + 地图上能引用的场景清单。 */
   'scenelib.list': {
     params: Record<string, never>;
@@ -1292,6 +1346,27 @@ export type CharacterFields = {
 };
 
 /** 存档一行（saves.list）。 */
+/** 棋盘快照（MiniGameEngine）：cells 里 ● 是玩家、○ 是 TA，空串是空位。 */
+export type GameBoardView = {
+  rows: number;
+  cols: number;
+  cells: string[][];
+  playerTurn: boolean;
+  over: boolean;
+  winner: string;
+  moveCount: number;
+  log: string;
+};
+
+/** 官方通道（QQ / 微信）的状态：全是 UserSettings 里的真值。 */
+export type RealChatStatus = {
+  status: string;
+  qq: { enabled: boolean; configured: boolean };
+  wechat: { enabled: boolean; configured: boolean };
+  pendingOutbound: number;
+  message: string;
+};
+
 /** 世界书的一份全文（WorldbookEntry 的前端形状）。 */
 export type WorldbookFull = {
   id: string;
@@ -1491,6 +1566,8 @@ export type ServerEvents = {
   'settings.changed': { values: SettingsValues };
   /** 地图变了（编辑或走完一段路）：地图页据此重画。 */
   'map.changed': { currentSceneId: string };
+  /** 部署进度：phase = Pending/Downloading/Verifying/Extracting/Done/Failed，percent 0–100。 */
+  'model.deploy.progress': { id: string; phase: string; message: string; percent: number };
   /** 有存档/角色写盘时宿主推一条，页面据此重读（跨窗口联动靠它）。 */
   'data.changed': { what: 'saves' | 'characters' };
   'theme.tokens': { tokens: TokenMap };

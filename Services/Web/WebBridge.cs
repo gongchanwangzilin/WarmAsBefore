@@ -39,6 +39,10 @@ public sealed class WebBridge
     private readonly CharacterLibrary _characters;
     private readonly ChatLogImportService _chatImport = null!;
     private readonly Modules.Scene.SceneDirector _scenes = null!;
+    private readonly Services.Model.ModelDeploymentService _deployments = null!;
+    private readonly Modules.GameModule.MiniGameEngine _games = null!;
+    /// <summary>正在跑的那一次部署：取消按钮拔的就是它。</summary>
+    private CancellationTokenSource? _deployCts;
     private readonly PageWindowService _windows;
     private readonly PluginHost _plugins;
     private readonly WorldTreeService _worlds;
@@ -116,7 +120,8 @@ public sealed class WebBridge
         Modules.Market.ShopService shop, Services.CloudSync.CloudSyncService cloud,
         Modules.DataPack.SmartImporter import, Services.MapService map,
         HumanMemoryService human, RelationNetworkService net, ChatLogImportService chatImport,
-        Modules.Scene.SceneDirector scenes) : this()
+        Modules.Scene.SceneDirector scenes, Services.Model.ModelDeploymentService deployments,
+        Modules.GameModule.MiniGameEngine games) : this()
     {
         _settings = settings;
         _saves = saves;
@@ -143,6 +148,8 @@ public sealed class WebBridge
         _import = import;
         _chatImport = chatImport;
         _scenes = scenes;
+        _deployments = deployments;
+        _games = games;
         _map = map;
         _human = human;
         _net = net;
@@ -377,6 +384,19 @@ public sealed class WebBridge
         "app.info" => AppInfoJson(),
         "pet.sfx" => PetSfx(p),
         "pet.anchor" => await PetAnchorAsync(p),
+        "game.start" => await GameStartAsync(p),
+        "game.move" => await GameMoveAsync(p),
+        "game.taunt" => await GameTauntAsync(),
+        "game.concede" => await GameConcedeAsync(),
+        "game.chat" => await GameChatAsync(p),
+        "realchat.status" => RealChatStatus(),
+        "realchat.test" => await RealChatTestAsync(),
+        "realchat.apply" => RealChatApply(),
+        "characters.forceCast" => await ForceCastAsync(p),
+        "model.list" => ModelList(),
+        "model.deploy" => await ModelDeployAsync(p),
+        "model.deploy.cancel" => ModelDeployCancel(p),
+        "model.remove" => await ModelRemoveAsync(p),
         "scenelib.list" => await SceneLibListAsync(),
         "scenelib.mapScene" => await SceneLibMapSceneAsync(p),
         "scenelib.rules" => await SceneLibRulesAsync(p),
@@ -3127,6 +3147,273 @@ public sealed class WebBridge
             default:
                 throw new WebBridgeException("E_BAD_PARAMS", "pet.anchor 只认 get / capture / clear：" + action);
         }
+    }
+
+    /// <summary>棋盘快照：行列、每个格子的字（空串=空位）、轮到谁、有没有结束。</summary>
+    private object GameBoard()
+    {
+        var board = _games.Board;
+        return new
+        {
+            rows = _games.Rows,
+            cols = _games.Cols,
+            cells = board.Select(row => row.ToArray()).ToList(),
+            playerTurn = _games.PlayerTurn,
+            over = _games.GameOver,
+            winner = _games.Winner,
+            moveCount = _games.MoveCount,
+            log = _games.MoveLog,
+        };
+    }
+
+    /// <summary>
+    /// <c>game.start</c>：{kind?, charId?}。开局在 MiniGameEngine 里真开一局（棋盘、AI 问候、记谱都在引擎里）。
+    /// kind 认 Gobang / AnimalChess / Ludo / Chess / ChineseChess / Snake / Go，认不出就是五子棋。
+    /// </summary>
+    private async Task<object?> GameStartAsync(JsonElement p)
+    {
+        var kindText = OptionalText(p, "kind").Trim();
+        var kind = Enum.TryParse<Modules.GameModule.MiniGameEngine.GameKind>(kindText, ignoreCase: true, out var parsed)
+            ? parsed
+            : Modules.GameModule.MiniGameEngine.GameKind.Gobang;
+        var charId = OptionalText(p, "charId").Trim();
+        if (charId.Length == 0)
+        {
+            var chars = await _characters.ListAsync();
+            charId = chars.FirstOrDefault()?.Profile.Id ?? "";
+        }
+        var message = _games.StartGame(kind, charId);
+        return new { ok = true, kind = kind.ToString(), message, board = GameBoard() };
+    }
+
+    /// <summary><c>game.move</c>：{r, c}（0 起）落子/走子；返回引擎原话与新的棋盘快照。</summary>
+    private async Task<object?> GameMoveAsync(JsonElement p)
+    {
+        if (p.ValueKind != JsonValueKind.Object
+            || !p.TryGetProperty("r", out var rRow) || rRow.ValueKind != JsonValueKind.Number
+            || !p.TryGetProperty("c", out var cRow) || cRow.ValueKind != JsonValueKind.Number)
+            throw new WebBridgeException("E_BAD_PARAMS", "game.move 需要 {r, c}：棋盘的横纵坐标（0 起）。");
+        var from = OptionalText(p, "fromR");
+        var (ok, message) = await _games.PlayerMove(
+            from.Length > 0 ? (int)Number(rRow, "r") : -1,
+            from.Length > 0 ? (int)Number(cRow, "c") : -1,
+            (int)Number(rRow, "r"),
+            (int)Number(cRow, "c"));
+        return new { ok, message, board = GameBoard() };
+    }
+
+    /// <summary><c>game.taunt</c>：让 TA 撩一句（引擎的 AiTaunt，没模型时回它的兜底句）。</summary>
+    private async Task<object?> GameTauntAsync()
+    {
+        var reply = await _games.AiTaunt();
+        return new { ok = true, message = reply };
+    }
+
+    /// <summary><c>game.concede</c>：认输，AI 给一句收场话。</summary>
+    private async Task<object?> GameConcedeAsync()
+    {
+        var reply = await _games.AiConcede();
+        return new { ok = true, message = reply, board = GameBoard() };
+    }
+
+    /// <summary><c>game.chat</c>：{text}。棋盘边上随口聊一句，回 TA 的话。</summary>
+    private async Task<object?> GameChatAsync(JsonElement p)
+    {
+        var text = OptionalText(p, "text").Trim();
+        if (text.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "game.chat 需要 {text}。");
+        var reply = await _games.ChatCasual(text);
+        return new { ok = true, message = reply.Length > 0 ? reply : "（TA 没听清）" };
+    }
+
+    /// <summary>
+    /// <c>realchat.status</c>：官方通道（QQ 机器人 / 微信）现在连不连得上、配置齐不齐。
+    /// 都是设置里的真值，没有一条是猜的。
+    /// </summary>
+    private object RealChatStatus()
+    {
+        var s = _settings.Current;
+        var qqConfigured = !string.IsNullOrWhiteSpace(s.QqAppId) && !string.IsNullOrWhiteSpace(s.QqAppSecret);
+        var wxConfigured = !string.IsNullOrWhiteSpace(s.WechatAppId)
+                           && !string.IsNullOrWhiteSpace(s.WechatAppSecret)
+                           && !string.IsNullOrWhiteSpace(s.WechatToken);
+        return new
+        {
+            status = _official.Status,
+            qq = new { enabled = s.QqBotEnabled, configured = qqConfigured },
+            wechat = new { enabled = s.WechatEnabled, configured = wxConfigured },
+            pendingOutbound = _official.PendingOutbound.Count,
+            // 这套「消息客户端」在 Web 端是应用自己的会话；真 QQ / 微信要配官方通道才有。
+            message = qqConfigured || wxConfigured
+                ? "官方通道已经配过：改完设置要点一次「重新接入」才生效。"
+                : "还没有配官方通道：这一页收发的是应用自己的会话，不是真的 QQ / 微信。",
+        };
+    }
+
+    /// <summary><c>realchat.test</c>：照官方通道试连接一次，原话返回（没配也照实说）。</summary>
+    private async Task<object?> RealChatTestAsync()
+    {
+        var message = await _official.TestAsync();
+        return new { ok = true, message, status = _official.Status };
+    }
+
+    /// <summary><c>realchat.apply</c>：把当前的 QQ / 微信配置重新接一次（改完设置后调用）。</summary>
+    private object? RealChatApply()
+    {
+        _official.Apply();
+        return new { ok = true, status = _official.Status, message = "已按当前设置重新接入。" };
+    }
+
+    /// <summary>
+    /// <c>characters.forceCast</c>：{ids:[…], sceneId?}。
+    /// 照 ForceCastViewModel.Confirm 的路子：先给每个人定初始位置并落盘，再加进微信好友（常驻 NPC），
+    /// 第一个被点名的就是这一局的主角 id（前端据此进 /newrun?character=…）。
+    /// 一个人都没点名时整条应答失败，不假装点过。
+    /// </summary>
+    private async Task<object?> ForceCastAsync(JsonElement p)
+    {
+        if (!p.TryGetProperty("ids", out var idsRow) || idsRow.ValueKind != JsonValueKind.Array)
+            throw new WebBridgeException("E_BAD_PARAMS", "characters.forceCast 需要 {ids:[…]}：勾了谁就点谁。");
+        var ids = idsRow.EnumerateArray()
+            .Select(row => row.ValueKind == JsonValueKind.String ? (row.GetString() ?? "").Trim() : "")
+            .Where(id => id.Length > 0)
+            .Distinct()
+            .ToList();
+        if (ids.Count == 0) throw new WebBridgeException("E_REJECTED", "还没有勾选任何角色。");
+
+        var sceneId = OptionalText(p, "sceneId").Trim();
+        if (sceneId.Length == 0)
+        {
+            await _map.InitializeAsync();
+            sceneId = _map.Map.AllScenes.FirstOrDefault()?.Id ?? "";
+        }
+
+        var chars = await _characters.ListAsync();
+        var placed = new List<object>();
+        string firstId = "";
+        foreach (var id in ids)
+        {
+            var ch = chars.FirstOrDefault(row => row.Profile.Id == id);
+            if (ch is null) continue;
+            ch.State.Location = sceneId;
+            await _characters.UpdateAsync(ch);
+            await _wechat.AddContactAsync(ch.Profile.Id);
+            if (firstId.Length == 0) firstId = ch.Profile.Id;
+            placed.Add(new { id = ch.Profile.Id, name = ch.Profile.Nickname.Length > 0 ? ch.Profile.Nickname : ch.Profile.Name });
+        }
+
+        if (firstId.Length == 0)
+            throw new WebBridgeException("E_NOT_FOUND", "勾选的角色在角色库里都不在了：刷新一次再点。");
+
+        Emit("data.changed", new { what = "characters" });
+        return new
+        {
+            ok = true,
+            firstId,
+            sceneId,
+            characters = placed,
+            message = $"点名了 {placed.Count} 位：位置已落盘，也加进了微信好友。{((placed.Count > 1) ? "第一位进入剧情。" : "")}",
+        };
+    }
+
+    /// <summary><c>model.list</c>：登记表里已经装好的模型（含失败原因），给部署向导列出来。</summary>
+    private object ModelList()
+    {
+        return new
+        {
+            deploying = _deployCts is not null,
+            models = _deployments.List().Select(row => new
+            {
+                id = row.Id,
+                name = row.Name,
+                kind = row.Kind.ToString(),
+                source = row.Source,
+                installPath = row.InstallPath,
+                status = row.Status.ToString(),
+                lastError = row.LastError ?? "",
+                bytes = row.Bytes,
+                addedAt = row.AddedAt.ToUniversalTime().ToString("o"),
+            }).ToList(),
+        };
+    }
+
+    /// <summary>
+    /// <c>model.deploy</c>：{name, kind, source, installPath, checksum?}。
+    /// 下载 → 校验 → 解压 → 登记全在 ModelDeploymentService 里；进度用 model.deploy.progress 事件推。
+    /// 同一时刻只跑一次：再点一次会被告知正在装，不会起第二个下载。
+    /// </summary>
+    private async Task<object?> ModelDeployAsync(JsonElement p)
+    {
+        if (_deployCts is not null)
+            throw new WebBridgeException("E_REJECTED", "已经有一次部署在跑：等它装完，或者先点「取消」。");
+
+        var name = OptionalText(p, "name").Trim();
+        var source = OptionalText(p, "source").Trim();
+        var installPath = OptionalText(p, "installPath").Trim();
+        if (name.Length == 0 || source.Length == 0 || installPath.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "model.deploy 需要 {name, source, installPath}：三项都得填。");
+
+        var kindText = OptionalText(p, "kind").Trim();
+        if (!Enum.TryParse<ModelKind>(kindText, ignoreCase: true, out var kind)) kind = ModelKind.Embedding;
+        var checksum = OptionalText(p, "checksum").Trim();
+
+        var spec = new DeployedModel
+        {
+            Name = name,
+            Kind = kind,
+            Source = source,
+            InstallPath = installPath,
+            Checksum = checksum.Length > 0 ? checksum : null,
+        };
+
+        var cts = new CancellationTokenSource();
+        _deployCts = cts;
+        var progress = new Progress<ModelDeployProgress>(row =>
+            Emit("model.deploy.progress", new
+            {
+                id = row.Id,
+                phase = row.Phase.ToString(),
+                message = row.Message ?? "",
+                percent = row.Total > 0 ? (int)Math.Clamp(row.Received * 100 / row.Total, 0, 100) : 0,
+            }));
+        try
+        {
+            var result = await _deployments.DeployAsync(spec, progress, cts.Token);
+            Emit("model.deploy.progress", new { id = result.Id, phase = result.Ok ? "Done" : "Failed", message = result.Message, percent = result.Ok ? 100 : 0 });
+            if (!result.Ok && result.Message != "已取消。")
+                throw new WebBridgeException("E_BACKEND", "部署没成功：" + result.Message);
+            return new { ok = result.Ok, id = result.Id, message = result.Message };
+        }
+        catch (OperationCanceledException)
+        {
+            return new { ok = false, id = spec.Id, message = "已取消：下载停在这里，安装目录里不会留下半份。" };
+        }
+        finally
+        {
+            _deployCts = null;
+            cts.Dispose();
+            Emit("data.changed", new { what = "models" });
+        }
+    }
+
+    /// <summary><c>model.deploy.cancel</c>：拔掉正在跑的那一次部署。</summary>
+    private object? ModelDeployCancel(JsonElement p)
+    {
+        var cts = _deployCts;
+        if (cts is null) throw new WebBridgeException("E_REJECTED", "现在没有在跑的部署。");
+        cts.Cancel();
+        return new { ok = true, message = "已发出取消：这一份不会再装下去。" };
+    }
+
+    /// <summary><c>model.remove?id</c>：从登记表里移除，并删掉它的安装目录。</summary>
+    private async Task<object?> ModelRemoveAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "model.remove 需要 {id}。");
+        if (_deployments.List().All(row => row.Id != id))
+            throw new WebBridgeException("E_NOT_FOUND", "登记表里没有这一份模型（可能已经删了）：" + id);
+        await _deployments.RemoveAsync(id);
+        Emit("data.changed", new { what = "models" });
+        return new { ok = true, id, message = "已移除，安装目录也一起删掉了。" };
     }
 
     /// <summary>

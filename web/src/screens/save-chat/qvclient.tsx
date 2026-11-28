@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { toErrorBody, type Bridge } from '../../bridge/client';
-import type { ChatMediaKind, CharacterRow, ChatContactRow, ChatRow } from '../../bridge/protocol';
+import type { ChatMediaKind, CharacterRow, ChatContactRow, ChatRow, RealChatStatus } from '../../bridge/protocol';
 import { useIsWide } from '../../lib/useIsWide';
 import { useRun } from '../../lib/run';
 import { setOpenConversation, unreadLabel, useUnread } from '../../lib/unread';
@@ -311,6 +311,30 @@ export function QvClient({ bridge, navigate, back }: { bridge: Bridge; navigate:
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState('');
   const [menu, setMenu] = useState(false);
+  /** 官方通道（QQ / 微信）的状态：从 realchat.status 读真值，没有就照实说是应用自己的会话。 */
+  const [account, setAccount] = useState<RealChatStatus | null>(null);
+  const [accountNote, setAccountNote] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    const read = () => {
+      void bridge
+        .request('realchat.status', {})
+        .then((result) => {
+          if (alive) setAccount(result);
+        })
+        .catch((cause: unknown) => {
+          // 读不到通道状态不影响聊天本身，但也不能假装已登录：把原因留在悬停说明里。
+          if (alive) setAccountNote(`通道状态读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+        });
+    };
+    read();
+    const off = bridge.onEvent('settings.changed', read);
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [bridge]);
   const [settings, setSettings] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -1257,7 +1281,31 @@ export function QvClient({ bridge, navigate, back }: { bridge: Bridge; navigate:
             <button type="button" className="qw-rail__tab" aria-label="设置" onClick={() => setSettings(true)}>
               <Icon name="gear" />
             </button>
-            <button type="button" className="qw-rail__tab" aria-label="退出" title="退出账号要接登录桥" disabled>
+            <button
+              type="button"
+              className="qw-rail__tab"
+              aria-label="退出官方通道"
+              title={
+                accountNote ||
+                (account
+                  ? account.qq.enabled || account.wechat.enabled
+                    ? '退出：停掉 QQ / 微信官方通道的接入（改设置里的开关）'
+                    : '现在没有接入官方通道：这一页收发的是应用自己的会话'
+                  : '正在读通道状态…')
+              }
+              disabled={!(account?.qq.enabled || account?.wechat.enabled)}
+              onClick={() => {
+                if (!window.confirm('停掉 QQ / 微信官方通道的接入？停掉之后需要重新打开开关并填好密钥才会再接上。')) return;
+                setAccountNote('');
+                void bridge
+                  .request('settings.patch', { patch: { 'integrations.qq': false, 'integrations.wechat': false } })
+                  .then(() => bridge.request('realchat.apply', {}))
+                  .then((result) => setAccountNote(result.message))
+                  .catch((cause: unknown) =>
+                    setAccountNote(`没退出成：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`),
+                  );
+              }}
+            >
               <Icon name="power" />
             </button>
           </div>

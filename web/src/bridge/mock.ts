@@ -243,6 +243,57 @@ const MOCK_NOVELS = [
   },
 ];
 
+/** 假棋局：15×15 五子棋，玩家 ● 与假 AI ○。这里只是让浏览器预览走得动，胜负判定也照五连算。 */
+const MOCK_BOARD: string[][] = Array.from({ length: 15 }, () => Array.from({ length: 15 }, () => ''));
+
+function mockBoardView() {
+  return {
+    rows: 15,
+    cols: 15,
+    cells: MOCK_BOARD.map((row) => row.slice()),
+    playerTurn: true,
+    over: mockGameOver,
+    winner: mockWinner,
+    moveCount: MOCK_BOARD.flat().filter(Boolean).length,
+    log: '',
+  };
+}
+
+let mockGameOver = false;
+let mockWinner = '';
+
+function mockFive(r: number, c: number, mark: string): boolean {
+  const dirs = [[1, 0], [0, 1], [1, 1], [1, -1]];
+  return dirs.some(([dr, dc]) => {
+    let count = 1;
+    for (const sign of [1, -1]) {
+      let rr = r + dr * sign;
+      let cc = c + dc * sign;
+      while (rr >= 0 && rr < 15 && cc >= 0 && cc < 15 && MOCK_BOARD[rr][cc] === mark) {
+        count += 1;
+        rr += dr * sign;
+        cc += dc * sign;
+      }
+    }
+    return count >= 5;
+  });
+}
+
+/** 假登记表：一台装好的向量模型，用来验列表与删除。 */
+const MOCK_MODELS = [
+  {
+    id: 'md-demo',
+    name: 'bge-small-zh',
+    kind: 'Embedding',
+    source: 'https://example.invalid/bge-small-zh.onnx',
+    installPath: 'C:/models/bge-small-zh',
+    status: 'Installed',
+    lastError: '',
+    bytes: 104857600,
+    addedAt: '2026-11-18T10:00:00.000Z',
+  },
+];
+
 /** 假场景库：一条，引用假地图里的书房，用来验「引用地图场景」与「变换规则」。 */
 const MOCK_SCENELIB = [
   {
@@ -857,6 +908,63 @@ const handlers = {
     if (!hit) throw { code: 'E_BAD_PARAMS' as const, message: '地图上没有这一页。' };
     MOCK_MAP.currentSceneId = hit.id;
     return { ok: true, route: [hit.id], seconds: 6 };
+  },
+  'game.start': () => {
+    for (const row of MOCK_BOARD) row.fill('');
+    mockGameOver = false;
+    mockWinner = '';
+    return { ok: true, kind: 'Gobang', message: '五子棋开始！点击空位落子，连成五子即胜（假后端只有落子与五连判定，没有 AI 应手）。', board: mockBoardView() };
+  },
+  'game.move': (params: Params<'game.move'>) => {
+    if (mockGameOver) return { ok: false, message: '游戏已结束', board: mockBoardView() };
+    const { r, c } = params;
+    if (MOCK_BOARD[r]?.[c]) return { ok: false, message: '这里不能下', board: mockBoardView() };
+    MOCK_BOARD[r][c] = '●';
+    if (mockFive(r, c, '●')) {
+      mockGameOver = true;
+      mockWinner = '你赢了！五子连珠';
+      return { ok: true, message: mockWinner, board: mockBoardView() };
+    }
+    return { ok: true, message: '', board: mockBoardView() };
+  },
+  'game.taunt': () => ({ ok: true, message: '假后端没有模型：这一句没有真撩出去。' }),
+  'game.concede': () => {
+    mockGameOver = true;
+    mockWinner = '你投了';
+    return { ok: true, message: '假后端没有模型：就当 TA 收下了这一局。', board: mockBoardView() };
+  },
+  'game.chat': () => ({ ok: true, message: '假后端没有模型：这句话没有真回出去。' }),
+  'realchat.status': () => ({
+    status: '浏览器里的假后端没有官方通道',
+    qq: { enabled: false, configured: false },
+    wechat: { enabled: false, configured: false },
+    pendingOutbound: 0,
+    message: '浏览器里收发的是假后端自己的会话，不是真的 QQ / 微信。',
+  }),
+  'realchat.test': () => ({ ok: true, message: 'QQ：浏览器里没有通道 / 微信：浏览器里没有通道', status: '未接入' }),
+  'realchat.apply': () => ({ ok: true, status: '未接入', message: '浏览器里的假后端没有通道可接。' }),
+  'characters.forceCast': (params: Params<'characters.forceCast'>) => {
+    if (!params.ids.length) throw { code: 'E_REJECTED' as const, message: '还没有勾选任何角色。' };
+    return {
+      ok: true,
+      firstId: params.ids[0],
+      sceneId: params.sceneId ?? '',
+      characters: params.ids.map((id) => ({ id, name: id })),
+      message: '点名了（浏览器里的假后端只记在内存里）。',
+    };
+  },
+  'model.list': () => ({ deploying: false, models: MOCK_MODELS.map((row) => ({ ...row })) }),
+  'model.deploy': () => {
+    throw { code: 'E_REJECTED' as const, message: '浏览器里的假后端不下载模型：下载、校验、解压只在应用里跑。' };
+  },
+  'model.deploy.cancel': () => {
+    throw { code: 'E_REJECTED' as const, message: '现在没有在跑的部署。' };
+  },
+  'model.remove': (params: Params<'model.remove'>) => {
+    const at = MOCK_MODELS.findIndex((row) => row.id === params.id);
+    if (at < 0) throw { code: 'E_NOT_FOUND' as const, message: '登记表里没有这一份模型。' };
+    MOCK_MODELS.splice(at, 1);
+    return { ok: true, id: params.id, message: '已移除（浏览器里是内存）。' };
   },
   'scenelib.list': () => ({
     entries: MOCK_SCENELIB.map((row) => ({
