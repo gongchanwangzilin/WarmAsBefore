@@ -356,6 +356,30 @@ const handlers = {
     const line = params.kind === 'hug' ? 'TA 轻轻抱住了你，很温暖。' : 'TA 被摸了摸头，害羞地笑了。';
     return { ok: true, refused: false, kind: params.kind, line, reason: '摸头', affection: 630, gained: 20 };
   },
+  'map.photos.list': () => ({
+    photos: [
+      { id: 'ph1', url: '', binding: 'street', bindingText: '街道', streetId: 'e1', streetT: 0.4, targetSceneId: '', floor: null, unit: '', doorRef: '', order: 1 },
+      { id: 'ph2', url: '', binding: '', bindingText: '未绑', streetId: '', streetT: 0, targetSceneId: '', floor: null, unit: '', doorRef: '', order: 2 },
+    ],
+    streets: [
+      { id: 'e1', name: '梧桐路' },
+      { id: 'e2', name: '河边步道' },
+    ],
+    scenes: [
+      { id: 'sc-home', name: '书房', floor: 2, unit: 'A' },
+      { id: 'sc-cafe', name: '咖啡馆', floor: 1, unit: 'B' },
+    ],
+  }),
+  'map.photos.import': () => ({ canceled: false, added: 1, message: '导入了 1 张，先落在「未绑」。' }),
+  'map.photos.bind': (params: Params<'map.photos.bind'>) => ({
+    ok: true,
+    id: params.id,
+    binding: params.binding,
+    message: params.binding === 'street' ? '记在这条街上了。' : '记在这个户型里了。',
+  }),
+  'map.photos.remove': (params: Params<'map.photos.remove'>) => ({ ok: true, id: params.id }),
+  'map.captures.export': () => ({ ok: true, cancelled: false, message: '已打包 2 张照片（含绑定与顺序）。' }),
+  'map.captures.import': () => ({ ok: true, cancelled: false, message: '已导入取景包：2 张照片、1 扇门。' }),
   'flows.list': () => ({
     rules: [
       {

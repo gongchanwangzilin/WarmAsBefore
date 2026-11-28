@@ -396,6 +396,12 @@ public sealed class WebBridge
         "map.importJson" => await MapImportJsonAsync(),
         "map.exportJson" => await MapExportJsonAsync(),
         "map.background.fill" => await MapBackgroundFillAsync(p),
+        "map.photos.list" => MapPhotosList(),
+        "map.photos.import" => await MapPhotosImportAsync(),
+        "map.photos.bind" => await MapPhotosBindAsync(p),
+        "map.photos.remove" => await MapPhotosRemoveAsync(p),
+        "map.captures.export" => await MapCapturesExportAsync(),
+        "map.captures.import" => await MapCapturesImportAsync(),
         "cloud.list" => await CloudListAsync(),
         "cloud.sync" => await CloudSyncNowAsync(),
         "import.zip" => await ImportZipAsync(),
@@ -694,6 +700,152 @@ public sealed class WebBridge
         if (rel is null) throw new WebBridgeException("E_BACKEND", "这张图没能写成头像（角色不存在或格式不支持）。");
         Emit("data.changed", new { what = "characters" });
         return new { canceled = false, avatarUrl = AssetUrl(rel) };
+    }
+
+    // ==================== 取景照片（照片进出 / 绑定 / 取景包） ====================
+
+    /// <summary>
+    /// <c>map.photos.list</c>：这张图上已有的取景照片（含绑定状态与可显示的地址）。
+    /// 街道照给边与弧长比例，室内照给楼层与落点场景 —— 前端据此在「选街 / 选户型」里回显。
+    /// </summary>
+    private object? MapPhotosList()
+    {
+        var map = _map.Map;
+        return new
+        {
+            photos = map.Photos
+                .OrderBy(photo => photo.Order)
+                .Select(photo => new
+                {
+                    id = photo.Id,
+                    url = AssetUrl(photo.RelPath),
+                    binding = photo.Binding,
+                    bindingText = photo.Binding switch
+                    {
+                        "street" => "街道",
+                        "indoor" => "室内",
+                        _ => "未绑",
+                    },
+                    streetId = photo.StreetId,
+                    streetT = Math.Round(photo.StreetT, 3),
+                    targetSceneId = photo.TargetSceneId,
+                    floor = photo.Floor,
+                    unit = photo.Unit,
+                    doorRef = photo.DoorRef,
+                    order = photo.Order,
+                })
+                .ToList(),
+            streets = map.Edges
+                .Where(edge => !string.IsNullOrWhiteSpace(edge.RoadName))
+                .Select(edge => new { id = edge.Id, name = edge.RoadName })
+                .ToList(),
+            scenes = map.AllScenes
+                .Select(scene => new { id = scene.Id, name = scene.Name, floor = scene.Floor, unit = scene.Unit })
+                .ToList(),
+        };
+    }
+
+    /// <summary><c>map.photos.import</c>：选一张（或几张）照片落进这张图，先记成「未绑」。</summary>
+    private async Task<object?> MapPhotosImportAsync()
+    {
+        var picks = await MainThread.InvokeOnMainThreadAsync(async () => await FilePicker.Default.PickMultipleAsync(
+            new PickOptions
+            {
+                PickerTitle = "选取景照片",
+                FileTypes = FilePickerFileType.Images,
+            }));
+        var files = picks?.Where(item => item is not null).Select(item => item!.FullPath).ToList() ?? new List<string>();
+        if (files.Count == 0) return new { canceled = true, added = 0, message = "" };
+
+        var added = 0;
+        var failed = new List<string>();
+        foreach (var file in files)
+        {
+            var (ok, message) = await _map.AddPhotoAsync(file);
+            if (ok) added++;
+            else failed.Add(message.Length > 0 ? message : "这张没能进图。");
+        }
+        if (added > 0) Emit("data.changed", new { what = "map" });
+        return new
+        {
+            canceled = false,
+            added,
+            message = added == 0
+                ? (failed.FirstOrDefault() ?? "没有照片进图。")
+                : $"导入了 {added} 张" + (failed.Count > 0 ? $"，{failed.Count} 张没成（{failed[0]}）" : "，先落在「未绑」。"),
+        };
+    }
+
+    /// <summary>
+    /// <c>map.photos.bind</c>：给一张照片记绑定。街道照要边 id 与弧长比例，室内照要落点场景；
+    /// 跨层错绑这类由 <see cref="MapService.RebindPhotoAsync"/> 的空间校验拦，拦下来的原话直接回给界面。
+    /// </summary>
+    private async Task<object?> MapPhotosBindAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        var binding = OptionalText(p, "binding").Trim().ToLowerInvariant();
+        if (id.Length == 0 || binding is not ("street" or "indoor"))
+            throw new WebBridgeException("E_BAD_PARAMS", "map.photos.bind 需要 {id, binding: street|indoor}。");
+        var streetId = OptionalText(p, "streetId").Trim();
+        var targetSceneId = OptionalText(p, "targetSceneId").Trim();
+        var streetT = p.TryGetProperty("streetT", out var t) && t.ValueKind == JsonValueKind.Number ? t.GetDouble() : 0.5;
+
+        var error = await _map.RebindPhotoAsync(id, photo =>
+        {
+            photo.Binding = binding;
+            if (binding == "street")
+            {
+                photo.StreetId = streetId;
+                photo.StreetT = Math.Clamp(streetT, 0, 1);
+                photo.TargetSceneId = "";
+                photo.Floor = null;
+                photo.Unit = "";
+            }
+            else
+            {
+                photo.TargetSceneId = targetSceneId;
+                var scene = _map.Map.SceneById(targetSceneId);
+                photo.Floor = scene?.Floor;
+                photo.Unit = scene?.Unit ?? "";
+                photo.StreetId = "";
+                photo.StreetT = 0;
+            }
+        });
+        if (error is not null) throw new WebBridgeException("E_REJECTED", error);
+        Emit("data.changed", new { what = "map" });
+        return new { ok = true, id, binding, message = binding == "street" ? "记在这条街上了。" : "记在这个户型里了。" };
+    }
+
+    /// <summary><c>map.photos.remove</c>：删一张（文件一起删）。</summary>
+    private async Task<object?> MapPhotosRemoveAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "map.photos.remove 需要 {id}。");
+        _map.RemovePhoto(id);
+        await _map.SaveAsync();
+        Emit("data.changed", new { what = "map" });
+        return new { ok = true, id };
+    }
+
+    /// <summary><c>map.captures.export</c>：把照片与门整包导出（手机 ↔ 电脑搬运那一套）。</summary>
+    private async Task<object?> MapCapturesExportAsync()
+    {
+        var message = await _map.ExportCaptureBundleAsync();
+        return new
+        {
+            ok = message.StartsWith("已打包", StringComparison.Ordinal),
+            cancelled = message.StartsWith("已取消", StringComparison.Ordinal),
+            message,
+        };
+    }
+
+    /// <summary><c>map.captures.import</c>：打开一个取景包，照片与门按 Id 合并进当前图（不整张换图）。</summary>
+    private async Task<object?> MapCapturesImportAsync()
+    {
+        var message = await _map.ImportCaptureBundleAsync();
+        var ok = message.StartsWith("已导入", StringComparison.Ordinal);
+        if (ok) Emit("data.changed", new { what = "map" });
+        return new { ok, cancelled = message.StartsWith("已取消", StringComparison.Ordinal), message };
     }
 
     // ==================== 流程图规则 ====================

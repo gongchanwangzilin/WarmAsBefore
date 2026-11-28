@@ -178,6 +178,27 @@ export type SubProfileView =
       history: { at: string; reason: string; tone: string; notes: string[] }[];
     };
 
+/** 一张取景照片（未绑 / 街道 / 室内）。 */
+export type MapPhotoRow = {
+  id: string;
+  url: string;
+  binding: string;
+  bindingText: string;
+  streetId: string;
+  streetT: number;
+  targetSceneId: string;
+  floor: number | null;
+  unit: string;
+  doorRef: string;
+  order: number;
+};
+
+export type MapPhotosView = {
+  photos: MapPhotoRow[];
+  streets: { id: string; name: string }[];
+  scenes: { id: string; name: string; floor: number | null; unit: string }[];
+};
+
 /** 一条流程图规则（人话版的触发 / 条件 / 动作）。 */
 export type FlowRuleRow = {
   id: string;
@@ -883,6 +904,16 @@ export type Requests = {
       }[];
     };
   };
+  /** 取景照片：列（含街道与户型选项）、导入、绑定、删除；取景包导出导入。 */
+  'map.photos.list': { params: Record<string, never>; result: MapPhotosView };
+  'map.photos.import': { params: Record<string, never>; result: { canceled: boolean; added: number; message: string } };
+  'map.photos.bind': {
+    params: { id: string; binding: 'street' | 'indoor'; streetId?: string; streetT?: number; targetSceneId?: string };
+    result: { ok: boolean; id: string; binding: string; message: string };
+  };
+  'map.photos.remove': { params: { id: string }; result: { ok: boolean; id: string } };
+  'map.captures.export': { params: Record<string, never>; result: { ok: boolean; cancelled: boolean; message: string } };
+  'map.captures.import': { params: Record<string, never>; result: { ok: boolean; cancelled: boolean; message: string } };
   /** 流程图规则：列、试跑、存、删。 */
   'flows.list': { params: Record<string, never>; result: { rules: FlowRuleRow[]; triggers: { id: string; text: string }[] } };
   'flows.run': { params: { nameOrId: string }; result: { ok: boolean; message: string } };
