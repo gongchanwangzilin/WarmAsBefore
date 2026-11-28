@@ -76,6 +76,10 @@ export function Save({ bridge, query, navigate, back }: ScreenProps) { ... }
 2. **没有后端**：不写 `onClick`（`GlassButton` / `SignalButton` 会自动画成禁用态并给说明），
    或者显式 `disabled` + 一句为什么。**不许**用本地假状态演一遍成功。
 
+配套的一条：**加一只桥方法要一次改动三处** —— `Services/Web/WebBridge.cs` 的分发表、`web/src/bridge/protocol.ts` 的
+`Requests`（有推事件就连 `ServerEvents` 一起）、`web/src/bridge/mock.ts` 的假实现。少改 mock，浏览器里那一页就是
+「没有这个方法」；少改 protocol，tsc 会拦；少改 C# 分发表，宿主回 `E_UNKNOWN_METHOD`。
+
 新增能力时，桥方法先加在 `Services/Web/WebBridge.cs` 的白名单与 `bridge/protocol.ts` 里，
 再接到页面；三处（C# / protocol / mock）缺一处，`npm run check` 与 tsc 都会拦住。
 
