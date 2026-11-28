@@ -11,7 +11,7 @@ import type { ScreenProps } from '../types';
  */
 const STEP_MS = 2400;
 
-export function ShowcasePlay({ bridge, query, back }: ScreenProps) {
+export function ShowcasePlay({ bridge, query, back, navigate }: ScreenProps) {
   const id = query.get('id') ?? '';
   const [name, setName] = useState('');
   const [steps, setSteps] = useState<ShowcaseStepRow[]>([]);
@@ -98,7 +98,22 @@ export function ShowcasePlay({ bridge, query, back }: ScreenProps) {
           overflow: 'hidden',
         }}
       >
-        {error ? <p className="cap cap--warn">{error}</p> : null}
+        {error ? (
+          <p className="cap cap--warn">
+            {error}
+            {' '}
+            <button
+              type="button"
+              className="m-btn m-btn--sm"
+              onClick={(event) => {
+                event.stopPropagation();
+                navigate('/showcase-list');
+              }}
+            >
+              去展示案列表挑一案
+            </button>
+          </p>
+        ) : null}
 
         {steps.slice(0, shown).map((step, index) => (
           <div
