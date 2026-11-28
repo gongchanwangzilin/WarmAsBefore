@@ -794,6 +794,12 @@ export type Requests = {
       }[];
     };
   };
+  /** 平行宇宙：把一本书读成一个世界（慢，要按长超时发），以及删掉一份。 */
+  'novels.import': {
+    params: Record<string, never>;
+    result: { canceled: boolean; id: string; title: string; characters?: number; events?: number; message: string };
+  };
+  'novels.delete': { params: { id: string }; result: { ok: boolean; id: string } };
   /** 用量账本：一页的统计、录单价、导出 CSV。 */
   'usage.stats': { params: { days?: number }; result: UsageStatsView };
   'usage.price.set': {

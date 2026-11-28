@@ -3,7 +3,7 @@ import { Card, Empty, PageHeader, Row, Sep, TextBtn } from '../../components/kit
 import { GlassButton } from '../../components/GlassButton';
 import { PageShell } from '../../components/PageShell';
 import type { ScreenProps } from '../types';
-import { Inert, Stack } from './parts';
+import { Stack } from './parts';
 
 /** novels.list 的一行。 */
 type NovelRow = {
@@ -36,6 +36,9 @@ function summaryOf(summary: string): string {
 export function NovelSelect({ bridge, navigate, back }: ScreenProps) {
   const [novels, setNovels] = useState<NovelRow[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [ticket, setTicket] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -55,13 +58,42 @@ export function NovelSelect({ bridge, navigate, back }: ScreenProps) {
         );
         setLoaded(true);
       })
-      .catch(() => {
-        if (alive) setLoaded(true);
+      .catch((cause: unknown) => {
+        if (!alive) return;
+        setStatus(cause instanceof Error ? cause.message : '平行宇宙读不出来。');
+        setLoaded(true);
       });
     return () => {
       alive = false;
     };
-  }, [bridge]);
+  }, [bridge, ticket]);
+
+  // 导入会真的花几十秒：读文件、分段、让模型摘人物与事件，所以按长超时发这条请求。
+  const importNovel = async () => {
+    if (busy) return;
+    setBusy(true);
+    setStatus('正在读这本书：分段摘人物与事件，可能要几十秒…');
+    try {
+      const result = await bridge.request('novels.import', {}, 300000);
+      setStatus(result.canceled ? '没有选文件，什么也没导入。' : result.message);
+      if (!result.canceled) setTicket((n) => n + 1);
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '这本书没有导入。');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeNovel = async (novel: NovelRow) => {
+    if (!window.confirm(`删掉「${novel.title}」这个世界？书本身没动，删的是从它生出来的世界。`)) return;
+    try {
+      await bridge.request('novels.delete', { id: novel.id });
+      setStatus(`删掉了「${novel.title}」。`);
+      setTicket((n) => n + 1);
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '这一份没有删掉。');
+    }
+  };
 
   return (
     <PageShell>
@@ -94,9 +126,7 @@ export function NovelSelect({ bridge, navigate, back }: ScreenProps) {
                       <GlassButton size="sm" onClick={() => navigate(`/novelworld?id=${encodeURIComponent(novel.id)}`)}>
                         进入世界
                       </GlassButton>
-                      <Inert>
-                        <TextBtn>删除</TextBtn>
-                      </Inert>
+                      <TextBtn onClick={() => void removeNovel(novel)}>删除</TextBtn>
                     </div>
                   }
                 />
@@ -108,8 +138,8 @@ export function NovelSelect({ bridge, navigate, back }: ScreenProps) {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 'clamp(140px, 28vh, 260px)' }}>
               <Empty
                 title="还没有平行宇宙"
-                reason="这一版还导不进小说：写入要宿主给方法。"
-                hint="先在桌面端导入，导入过的作品会出现在这里。"
+                reason="导入一本小说，就有一个可以走进去的世界。"
+                hint="选一个 .txt / .md：模型会逐段摘出人物、关键事件与分支。"
               />
             </div>
           ) : null}
@@ -117,10 +147,11 @@ export function NovelSelect({ bridge, navigate, back }: ScreenProps) {
 
         <Stack>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr' }}>
-            <Inert>
-              <GlassButton size="lg">导入小说，创建新世界</GlassButton>
-            </Inert>
+            <GlassButton size="lg" onClick={() => void importNovel()}>
+              {busy ? '正在读这本书…' : '导入小说，创建新世界'}
+            </GlassButton>
           </div>
+          {status ? <span className="cap">{status}</span> : null}
         </Stack>
       </div>
     </PageShell>

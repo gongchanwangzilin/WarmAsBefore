@@ -355,6 +355,8 @@ public sealed class WebBridge
         "showcase.create" => await ShowcaseCreateAsync(p),
         "showcase.delete" => await ShowcaseDeleteAsync(p),
         "novels.list" => await NovelsListAsync(),
+        "novels.import" => await NovelsImportAsync(),
+        "novels.delete" => await NovelsDeleteAsync(p),
         "app.info" => AppInfoJson(),
         "pet.sfx" => PetSfx(p),
         "shop.catalog" => await ShopCatalogAsync(),
@@ -1313,6 +1315,65 @@ public sealed class WebBridge
             App.WriteLog("WebBridge.ShowcasesList -> " + ex.Message);
             return new { showcases = Array.Empty<object>() };
         }
+    }
+
+    /// <summary>
+    /// <c>novels.import</c>：选一个文本文件，让模型逐段摘出人物、事件与分支，落成一份「平行宇宙」。
+    /// 这一步会真的花钱、也真的慢（几十秒），所以前端要按长超时发；模型没配或没摘出东西就如实抛。
+    /// </summary>
+    private async Task<object?> NovelsImportAsync()
+    {
+        var analyzer = Application.Current?.Handler?.MauiContext?.Services?
+            .GetService(typeof(Modules.NovelImport.NovelAnalyzer)) as Modules.NovelImport.NovelAnalyzer
+            ?? throw new WebBridgeException("E_BACKEND", "小说导入服务没有注册到 DI，导不进。");
+
+        var pick = await MainThread.InvokeOnMainThreadAsync(async () => await FilePicker.Default.PickAsync(
+            new PickOptions
+            {
+                PickerTitle = "选一个小说文本（.txt / .md）",
+                FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+                {
+                    [DevicePlatform.WinUI] = new[] { ".txt", ".md" },
+                    [DevicePlatform.Android] = new[] { "text/*" },
+                }),
+            }));
+        if (pick is null) return new { canceled = true, id = "", title = "", message = "" };
+
+        ScenarioResult? result;
+        try
+        {
+            result = await analyzer.Analyze(pick.FullPath);
+        }
+        catch (Exception ex)
+        {
+            App.WriteLog("WebBridge.NovelsImport -> " + ex.Message);
+            throw new WebBridgeException("E_BACKEND", "读这本书的时候断了：" + ex.Message);
+        }
+        if (result is null || (string.IsNullOrWhiteSpace(result.Title) && string.IsNullOrWhiteSpace(result.Summary)))
+            throw new WebBridgeException("E_REJECTED",
+                "这本书没能读成世界：文本是空的，或者模型没有应答（先在设置里填好 API Key 再试）。");
+
+        var entry = await _novels.AddAsync(result);
+        Emit("data.changed", new { what = "novels" });
+        return new
+        {
+            canceled = false,
+            id = entry.Id,
+            title = entry.Title,
+            characters = entry.Characters.Count,
+            events = entry.KeyEvents.Count,
+            message = $"导入了「{entry.Title}」：{entry.Characters.Count} 个人物、{entry.KeyEvents.Count} 件关键事件。",
+        };
+    }
+
+    /// <summary><c>novels.delete</c>：删掉一份平行宇宙（书本身没动，删的是这个世界）。</summary>
+    private async Task<object?> NovelsDeleteAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "novels.delete 需要 {id}。");
+        if (!await _novels.DeleteAsync(id)) throw new WebBridgeException("E_REJECTED", "这一份平行宇宙已经不在了。");
+        Emit("data.changed", new { what = "novels" });
+        return new { ok = true, id };
     }
 
     /// <summary><c>novels.list</c>：平行宇宙（导入的小说世界）。</summary>

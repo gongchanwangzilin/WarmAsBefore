@@ -356,6 +356,15 @@ const handlers = {
     const line = params.kind === 'hug' ? 'TA 轻轻抱住了你，很温暖。' : 'TA 被摸了摸头，害羞地笑了。';
     return { ok: true, refused: false, kind: params.kind, line, reason: '摸头', affection: 630, gained: 20 };
   },
+  'novels.import': () => ({
+    canceled: false,
+    id: 'nv' + Date.now(),
+    title: '雨停之前',
+    characters: 4,
+    events: 12,
+    message: '导入了「雨停之前」：4 个人物、12 件关键事件。',
+  }),
+  'novels.delete': (params: Params<'novels.delete'>) => ({ ok: true, id: params.id }),
   'usage.stats': () => {
     const span = (calls: number, prompt: number, completion: number, cached: number, cost: number) => ({
       calls,
