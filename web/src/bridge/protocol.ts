@@ -1147,6 +1147,44 @@ export type Requests = {
       worlds: { id: string; title: string; description: string; mode: string; characters: number; createdAt: string }[];
     };
   };
+  /** 场景库：宿主 SceneDirector.Library 那一份 + 地图上能引用的场景清单。 */
+  'scenelib.list': {
+    params: Record<string, never>;
+    result: {
+      entries: {
+        id: string;
+        name: string;
+        note: string;
+        mapSceneRef: string;
+        mapSceneName: string;
+        aiRules: string;
+        modes: { id: string; name: string }[];
+      }[];
+      scenes: { id: string; name: string }[];
+      activeEntryId: string;
+      activeModeId: string;
+    };
+  };
+  /** 引用/取消引用地图场景：sceneId 空串 = 改用自己的背景。 */
+  'scenelib.mapScene': {
+    params: { entryId: string; sceneId: string };
+    result: { ok: boolean; entryId: string; mapSceneRef: string; mapSceneName: string; message: string };
+  };
+  /** 变换规则：注入 AI 语境的「何时切换」。 */
+  'scenelib.rules': {
+    params: { entryId: string; rules: string };
+    result: { ok: boolean; entryId: string; rules: string; message: string };
+  };
+  /** 一份世界书的全文（编辑器用；列表只给计数）。 */
+  'worldbook.get': { params: { id: string }; result: { world: WorldbookFull } };
+  /** 新增或整份覆盖；id 空着就是新建。角色表整份替换。 */
+  'worldbook.save': { params: WorldbookEdit; result: { ok: boolean; world: WorldbookFull; message: string } };
+  /** 从盘上删掉一份。 */
+  'worldbook.remove': { params: { id: string }; result: { ok: boolean; id: string; message: string } };
+  /** 让 AI 按一句话造一份并落盘；没配模型时整条应答失败。 */
+  'worldbook.generate': { params: { prompt: string; mode?: string }; result: { ok: boolean; world: WorldbookFull; message: string } };
+  /** AI 润色一份已有的世界书；原文没改动时 ok=false 并给原因。 */
+  'worldbook.polish': { params: { id: string }; result: { ok: boolean; message: string; world: WorldbookFull } };
   /** 某个角色身上的记忆标签。 */
   'memory.tags': {
     params: { charId: string };
@@ -1254,6 +1292,29 @@ export type CharacterFields = {
 };
 
 /** 存档一行（saves.list）。 */
+/** 世界书的一份全文（WorldbookEntry 的前端形状）。 */
+export type WorldbookFull = {
+  id: string;
+  title: string;
+  description: string;
+  userDescription: string;
+  mode: string;
+  coverImageUrl: string;
+  aiPolished: boolean;
+  createdAt: string;
+  characters: { name: string; gender: string; personality: string; description: string; spriteUrl: string }[];
+};
+
+/** worldbook.save 的载荷：id 空着就是新建。 */
+export type WorldbookEdit = {
+  id?: string;
+  title: string;
+  description: string;
+  userDescription: string;
+  mode: string;
+  characters: { name: string; gender: string; personality: string; description: string }[];
+};
+
 /** chatimport.preview 的结果：几段来源 + 汇总 + 发言者。写进档发生在 save.new（importChat）。 */
 export type ChatImportPreviewView = {
   ok: boolean;

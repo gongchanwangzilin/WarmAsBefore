@@ -3,7 +3,7 @@ import { Card, Field, PageHeader, Row, Sep, Select, TextBtn } from '../../compon
 import { PageShell } from '../../components/PageShell';
 import { SignalButton } from '../../components/SignalButton';
 import type { ScreenProps } from '../types';
-import { Actions, Inert, Note, SectionTitle, Stack } from './parts';
+import { Actions, Note, SectionTitle, Stack } from './parts';
 
 type WorldCharacter = { name: string; gender: string; personality: string; description: string };
 
@@ -40,7 +40,8 @@ function dayOf(iso: string): string {
 
 /**
  * 世界书：WorldbookPage.xaml 的库（WORLDS）与编辑（EDIT WORLD）两态。
- * 库读 worldbook.list；新建/编辑保存在页内状态，刷新即失。
+ * 库读 worldbook.list，编辑读 worldbook.get；保存、删除、让 AI 造、AI 润色
+ * 分别走 worldbook.save / remove / generate / polish —— 都落到盘上，刷新还在。
  */
 export function Worldbook({ bridge, back }: ScreenProps) {
   const [entries, setEntries] = useState<WorldEntry[]>([]);
@@ -51,6 +52,9 @@ export function Worldbook({ bridge, back }: ScreenProps) {
   const [status, setStatus] = useState('');
   const [editStatus, setEditStatus] = useState('');
   const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState('');
+  /** 库读失败的原因：与「一份都没有」分开说。 */
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -72,19 +76,43 @@ export function Worldbook({ bridge, back }: ScreenProps) {
         );
         setLoaded(true);
       })
-      .catch(() => {
-        if (alive) setLoaded(true);
+      .catch((cause: unknown) => {
+        if (!alive) return;
+        setLoadError(`世界书列表读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+        setLoaded(true);
       });
     return () => {
       alive = false;
     };
   }, [bridge]);
 
-  const openEditor = (entry: WorldEntry, message = '') => {
-    setDraft({ ...entry, characters: entry.characters.map((c) => ({ ...c })) });
+  const openEditor = async (entry: WorldEntry, message = '') => {
     setEditStatus(message);
     setStatus('');
     setDirty(false);
+    setBusy('open');
+    try {
+      const { world } = await bridge.request('worldbook.get', { id: entry.id });
+      setDraft({
+        id: world.id,
+        title: world.title,
+        description: world.description,
+        idea: world.userDescription,
+        mode: modeOf(world.mode),
+        characters: world.characters.map((c) => ({
+          name: c.name,
+          gender: c.gender,
+          personality: c.personality,
+          description: c.description,
+        })),
+        characterCount: world.characters.length,
+        createdAt: world.createdAt,
+      });
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '这份世界书读不出来，宿主没有说明原因。');
+    } finally {
+      setBusy('');
+    }
   };
 
   /** 编辑里动过什么就记下来：离开时得先问一句，别让这一屏的改动无声消失。 */
@@ -99,41 +127,162 @@ export function Worldbook({ bridge, back }: ScreenProps) {
     setDirty(false);
   };
 
-  const newManual = () => openEditor(
-    { id: `w${Date.now()}`, title: '未命名世界', description: '', idea: '', mode, characters: [] },
-    '还没有落盘。写好标题与设定，按「保存」。',
-  );
+  // 新建不落盘：先在编辑器里写好，按「保存」才真写一份（id 传空串 = 新建）。
+  const newManual = () => {
+    setDraft({ id: '', title: '未命名世界', description: '', idea: '', mode, characters: [] });
+    setEditStatus('还没有落盘。写好标题与设定，按「保存」。');
+    setStatus('');
+    setDirty(false);
+  };
 
-  const saveEdit = () => {
-    if (!draft) return;
+  const saveEdit = async () => {
+    if (!draft || busy) return;
     const title = draft.title.trim();
     if (title.length === 0) {
       setEditStatus('标题不能空着——存档列表要靠它认出这一份世界。');
       return;
     }
     const characters = draft.characters.filter((c) => c.name.trim().length > 0);
-    const saved: WorldEntry = {
-      ...draft,
-      title,
-      description: draft.description.trim(),
-      idea: draft.idea.trim(),
-      characters,
-      characterCount: characters.length,
-    };
-    setEntries((list) => {
-      const hit = list.findIndex((e) => e.id === saved.id);
-      return hit < 0 ? [...list, saved] : list.map((e) => (e.id === saved.id ? saved : e));
-    });
-    setDraft(null);
+    setBusy('save');
     setEditStatus('');
-    setStatus('只改了这一页的列表：宿主还没有保存世界书的方法（worldbook.save），刷新就回到盘上那一版。');
+    try {
+      const result = await bridge.request('worldbook.save', {
+        id: draft.id.startsWith('w') && draft.characterCount === undefined && !entries.some((e) => e.id === draft.id) ? '' : draft.id,
+        title,
+        description: draft.description.trim(),
+        userDescription: draft.idea.trim(),
+        mode: draft.mode === '带立绘' ? 'WithSprites' : 'TextOnly',
+        characters: characters.map((c) => ({
+          name: c.name.trim(),
+          gender: c.gender,
+          personality: c.personality,
+          description: c.description,
+        })),
+      });
+      const saved: WorldEntry = {
+        id: result.world.id,
+        title: result.world.title,
+        description: result.world.description,
+        idea: result.world.userDescription,
+        mode: modeOf(result.world.mode),
+        characters: result.world.characters.map((c) => ({
+          name: c.name,
+          gender: c.gender,
+          personality: c.personality,
+          description: c.description,
+        })),
+        characterCount: result.world.characters.length,
+        createdAt: result.world.createdAt,
+      };
+      setEntries((list) => {
+        const hit = list.findIndex((e) => e.id === saved.id);
+        return hit < 0 ? [...list, saved] : list.map((e) => (e.id === saved.id ? saved : e));
+      });
+      setDraft(null);
+      setDirty(false);
+      setStatus(result.message);
+    } catch (cause) {
+      setEditStatus(cause instanceof Error ? cause.message : '这份没有存进去，宿主没有说明原因。');
+    } finally {
+      setBusy('');
+    }
   };
 
-  const remove = (entry: WorldEntry) => {
-    const text = `把「${entry.title}」从这一页的列表里拿掉？盘上那份这一版还删不掉，刷新之后它会再出现。`;
-    if (!window.confirm(text)) return;
-    setEntries((list) => list.filter((e) => e.id !== entry.id));
-    setStatus('只是从这一页的列表里拿掉了：宿主还没有删除世界书的方法（worldbook.remove），盘上那份还在。');
+  const remove = async (entry: WorldEntry) => {
+    if (busy) return;
+    if (!window.confirm(`把「${entry.title}」从盘上删掉？绑定它的存档会回到普通酒馆（只聊天、地图锁上），不可恢复。`)) return;
+    setBusy(`remove-${entry.id}`);
+    setStatus('');
+    try {
+      const result = await bridge.request('worldbook.remove', { id: entry.id });
+      setEntries((list) => list.filter((e) => e.id !== entry.id));
+      setStatus(result.message);
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '这份没删掉，宿主没有说明原因。');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  /** 让 AI 按一句话造一份：造完直接进编辑器，方便改。 */
+  const generate = async () => {
+    if (busy) return;
+    if (aiPrompt.trim().length === 0) {
+      setStatus('先写一句你想要什么样的世界。');
+      return;
+    }
+    setBusy('generate');
+    setStatus('AI 正在造这个世界…');
+    try {
+      const result = await bridge.request('worldbook.generate', {
+        prompt: aiPrompt.trim(),
+        mode: mode === '带立绘' ? 'WithSprites' : 'TextOnly',
+      });
+      setStatus(result.message);
+      setAiPrompt('');
+      const world = result.world;
+      setDraft({
+        id: world.id,
+        title: world.title,
+        description: world.description,
+        idea: world.userDescription,
+        mode: modeOf(world.mode),
+        characters: world.characters.map((c) => ({
+          name: c.name,
+          gender: c.gender,
+          personality: c.personality,
+          description: c.description,
+        })),
+        characterCount: world.characters.length,
+        createdAt: world.createdAt,
+      });
+      setEntries((list) => [...list.filter((e) => e.id !== world.id), {
+        id: world.id,
+        title: world.title,
+        description: world.description,
+        idea: world.userDescription,
+        mode: modeOf(world.mode),
+        characters: [],
+        characterCount: world.characters.length,
+        createdAt: world.createdAt,
+      }]);
+    } catch (cause) {
+      setStatus(`没造出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  /** AI 润色：在已保存的那一份上改，改完把编辑器里的内容换成盘上的新版。 */
+  const polish = async () => {
+    if (!draft || busy) return;
+    setBusy('polish');
+    setEditStatus('AI 正在润色…没配模型时会原样保留。');
+    try {
+      const result = await bridge.request('worldbook.polish', { id: draft.id });
+      setEditStatus(result.message);
+      const world = result.world;
+      setDraft({
+        id: world.id,
+        title: world.title,
+        description: world.description,
+        idea: world.userDescription,
+        mode: modeOf(world.mode),
+        characters: world.characters.map((c) => ({
+          name: c.name,
+          gender: c.gender,
+          personality: c.personality,
+          description: c.description,
+        })),
+        characterCount: world.characters.length,
+        createdAt: world.createdAt,
+      });
+      setDirty(false);
+    } catch (cause) {
+      setEditStatus(`润色失败：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+    } finally {
+      setBusy('');
+    }
   };
 
   const setChar = (index: number, patch: Partial<WorldCharacter>) => {
@@ -167,6 +316,8 @@ export function Worldbook({ bridge, back }: ScreenProps) {
               </p>
             </Stack>
 
+            {loadError ? <Note warn>{loadError}</Note> : null}
+
             <Card>
               <SectionTitle>让 AI 造一个世界</SectionTitle>
               <Field
@@ -186,9 +337,9 @@ export function Worldbook({ bridge, back }: ScreenProps) {
                   ]}
                   onChange={setMode}
                 />
-                <Inert>
-                  <SignalButton>生成并编辑</SignalButton>
-                </Inert>
+                <SignalButton onClick={() => void generate()}>
+                  {busy === 'generate' ? '正在造…' : '生成并编辑'}
+                </SignalButton>
               </div>
             </Card>
 
@@ -210,8 +361,8 @@ export function Worldbook({ bridge, back }: ScreenProps) {
                       }
                       right={
                         <Actions>
-                          <TextBtn onClick={() => openEditor(entry)}>编辑</TextBtn>
-                          <TextBtn onClick={() => remove(entry)}>删除</TextBtn>
+                          <TextBtn onClick={() => void openEditor(entry)}>编辑</TextBtn>
+                          <TextBtn onClick={() => void remove(entry)}>删除</TextBtn>
                         </Actions>
                       }
                     />
@@ -236,8 +387,8 @@ export function Worldbook({ bridge, back }: ScreenProps) {
               <p style={{ margin: 0, fontSize: 'var(--w-size-small)', color: 'var(--w-ink-body)' }}>
                 改哪一条都行。保存之后，绑定它的存档在下一次整理记忆时生效。
               </p>
-              <Note warn>
-                世界书的写入还没接通：这里的改动只留在这一页的列表里，刷新或重开就回到盘上那一版。
+              <Note>
+                改完记得按「保存」：保存会把这一份整份写回盘上，角色表也一并替换。
               </Note>
             </Stack>
 
@@ -322,10 +473,10 @@ export function Worldbook({ bridge, back }: ScreenProps) {
             {editStatus ? <Note warn>{editStatus}</Note> : null}
 
             <Actions>
-              <SignalButton onClick={saveEdit}>保存到列表</SignalButton>
-              <Inert>
-                <TextBtn>AI 润色</TextBtn>
-              </Inert>
+              <SignalButton onClick={() => void saveEdit()}>
+                {busy === 'save' ? '正在保存…' : '保存'}
+              </SignalButton>
+              <TextBtn onClick={() => void polish()}>{busy === 'polish' ? '润色中…' : 'AI 润色'}</TextBtn>
               <span style={{ flex: 1 }} />
               <TextBtn onClick={closeEditor}>取消编辑</TextBtn>
             </Actions>

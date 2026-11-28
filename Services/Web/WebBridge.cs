@@ -38,6 +38,7 @@ public sealed class WebBridge
     private readonly SaveManager _saves;
     private readonly CharacterLibrary _characters;
     private readonly ChatLogImportService _chatImport = null!;
+    private readonly Modules.Scene.SceneDirector _scenes = null!;
     private readonly PageWindowService _windows;
     private readonly PluginHost _plugins;
     private readonly WorldTreeService _worlds;
@@ -114,7 +115,8 @@ public sealed class WebBridge
         PersonaMemoryService persona, BackgroundService background, SpeechService speech,
         Modules.Market.ShopService shop, Services.CloudSync.CloudSyncService cloud,
         Modules.DataPack.SmartImporter import, Services.MapService map,
-        HumanMemoryService human, RelationNetworkService net, ChatLogImportService chatImport) : this()
+        HumanMemoryService human, RelationNetworkService net, ChatLogImportService chatImport,
+        Modules.Scene.SceneDirector scenes) : this()
     {
         _settings = settings;
         _saves = saves;
@@ -140,6 +142,7 @@ public sealed class WebBridge
         _cloud = cloud;
         _import = import;
         _chatImport = chatImport;
+        _scenes = scenes;
         _map = map;
         _human = human;
         _net = net;
@@ -374,6 +377,14 @@ public sealed class WebBridge
         "app.info" => AppInfoJson(),
         "pet.sfx" => PetSfx(p),
         "pet.anchor" => await PetAnchorAsync(p),
+        "scenelib.list" => await SceneLibListAsync(),
+        "scenelib.mapScene" => await SceneLibMapSceneAsync(p),
+        "scenelib.rules" => await SceneLibRulesAsync(p),
+        "worldbook.get" => await WorldbookGetAsync(p),
+        "worldbook.save" => await WorldbookSaveAsync(p),
+        "worldbook.remove" => await WorldbookRemoveAsync(p),
+        "worldbook.generate" => await WorldbookGenerateAsync(p),
+        "worldbook.polish" => await WorldbookPolishAsync(p),
         "chatimport.preview" => await ChatImportPreviewAsync(p),
         "ai.provider.add" => await AiProviderAddAsync(p),
         "ai.provider.toggle" => await AiProviderToggleAsync(p),
@@ -3116,6 +3127,199 @@ public sealed class WebBridge
             default:
                 throw new WebBridgeException("E_BAD_PARAMS", "pet.anchor 只认 get / capture / clear：" + action);
         }
+    }
+
+    /// <summary>
+    /// <c>scenelib.list</c>：场景库（SceneDirector.Library）+ 地图上能引用的场景清单。
+    /// 引用与变换规则都写回这一份库（SaveAsync 落盘）。
+    /// </summary>
+    private async Task<object?> SceneLibListAsync()
+    {
+        await _scenes.LoadAsync();
+        await _map.InitializeAsync();
+        var scenes = _map.Map.AllScenes.Select(scene => new { id = scene.Id, name = scene.Name }).ToList();
+        return new
+        {
+            entries = _scenes.Library.Select(entry => new
+            {
+                id = entry.Id,
+                name = entry.Name,
+                note = entry.Note,
+                mapSceneRef = entry.MapSceneRef ?? "",
+                mapSceneName = entry.MapSceneRef is { Length: > 0 } reference
+                    ? (_map.Map.AllScenes.FirstOrDefault(scene => scene.Id == reference)?.Name ?? reference)
+                    : "",
+                aiRules = entry.AiRules,
+                modes = entry.Modes.Select(mode => new { id = mode.Id, name = mode.Name }).ToList(),
+            }).ToList(),
+            scenes,
+            activeEntryId = _scenes.Active?.Id ?? "",
+            activeModeId = _scenes.ActiveMode?.Id ?? "",
+        };
+    }
+
+    /// <summary><c>scenelib.mapScene</c>：{entryId, sceneId}。sceneId 空串 = 取消引用（纯库场景）。</summary>
+    private async Task<object?> SceneLibMapSceneAsync(JsonElement p)
+    {
+        await _scenes.LoadAsync();
+        var entryId = OptionalText(p, "entryId").Trim();
+        if (entryId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "scenelib.mapScene 需要 {entryId}。");
+        var entry = _scenes.Library.FirstOrDefault(row => row.Id == entryId)
+                    ?? throw new WebBridgeException("E_NOT_FOUND", "场景库里没有这一条：先刷新列表。");
+        var sceneId = OptionalText(p, "sceneId").Trim();
+        if (sceneId.Length > 0)
+        {
+            await _map.InitializeAsync();
+            if (_map.Map.AllScenes.All(scene => scene.Id != sceneId))
+                throw new WebBridgeException("E_NOT_FOUND", "地图上没有这一页场景（可能刚导入了新图）：重新选一次。");
+        }
+        entry.MapSceneRef = sceneId.Length == 0 ? null : sceneId;
+        await _scenes.SaveAsync();
+        Emit("data.changed", new { what = "scenes" });
+        var sceneName = sceneId.Length == 0
+            ? ""
+            : (_map.Map.AllScenes.FirstOrDefault(scene => scene.Id == sceneId)?.Name ?? sceneId);
+        return new
+        {
+            ok = true,
+            entryId,
+            mapSceneRef = sceneId,
+            mapSceneName = sceneName,
+            message = sceneId.Length == 0 ? $"「{entry.Name}」不再引用地图场景，改用自己的背景。" : $"「{entry.Name}」现在复用地图上的「{sceneName}」。",
+        };
+    }
+
+    /// <summary><c>scenelib.rules</c>：{entryId, rules}。注入 AI 语境的「何时切换」提示。</summary>
+    private async Task<object?> SceneLibRulesAsync(JsonElement p)
+    {
+        await _scenes.LoadAsync();
+        var entryId = OptionalText(p, "entryId").Trim();
+        if (entryId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "scenelib.rules 需要 {entryId}。");
+        var entry = _scenes.Library.FirstOrDefault(row => row.Id == entryId)
+                    ?? throw new WebBridgeException("E_NOT_FOUND", "场景库里没有这一条：先刷新列表。");
+        entry.AiRules = OptionalText(p, "rules").Trim();
+        await _scenes.SaveAsync();
+        Emit("data.changed", new { what = "scenes" });
+        return new { ok = true, entryId, rules = entry.AiRules, message = entry.AiRules.Length == 0 ? "规则清空了：AI 不再主动提议切换。" : "规则已存下。" };
+    }
+
+    /// <summary>worldbook 的一条完整形状（列表只给计数，编辑器要整份）。</summary>
+    private static object WorldbookOf(WorldbookEntry entry) => new
+    {
+        id = entry.Id,
+        title = entry.Title,
+        description = entry.Description,
+        userDescription = entry.UserDescription,
+        mode = entry.Mode.ToString(),
+        coverImageUrl = AssetUrl(entry.CoverImagePath),
+        aiPolished = entry.AiPolished,
+        createdAt = entry.CreatedAt.ToUniversalTime().ToString("o"),
+        characters = entry.Characters.Select(c => new
+        {
+            name = c.Name,
+            gender = c.Gender,
+            personality = c.Personality,
+            description = c.Description,
+            spriteUrl = AssetUrl(c.SpritePath),
+        }).ToList(),
+    };
+
+    /// <summary><c>worldbook.get?id</c>：一份世界书的全文与角色表。</summary>
+    private async Task<object?> WorldbookGetAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "worldbook.get 需要 {id}。");
+        var entry = await _worlds.GetAsync(id)
+                    ?? throw new WebBridgeException("E_NOT_FOUND", "盘上没有这份世界书（可能已经被删了）：" + id);
+        return new { world = WorldbookOf(entry) };
+    }
+
+    /// <summary>
+    /// <c>worldbook.save</c>：写一份世界书（新增或整份覆盖）。id 空着就新建一份。
+    /// 角色表整份替换：编辑器里删掉的角色不会留在盘上。
+    /// </summary>
+    private async Task<object?> WorldbookSaveAsync(JsonElement p)
+    {
+        var title = OptionalText(p, "title").Trim();
+        if (title.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "worldbook.save 需要 {title}：世界书总得有个名字。");
+
+        var id = OptionalText(p, "id").Trim();
+        WorldbookEntry entry;
+        if (id.Length > 0)
+        {
+            entry = await _worlds.GetAsync(id)
+                    ?? throw new WebBridgeException("E_NOT_FOUND", "盘上没有这份世界书，存不回去（可能已经被删了）：" + id);
+        }
+        else
+        {
+            entry = new WorldbookEntry();
+        }
+
+        entry.Title = title;
+        entry.Description = OptionalText(p, "description");
+        entry.UserDescription = OptionalText(p, "userDescription");
+        entry.Mode = string.Equals(OptionalText(p, "mode"), "WithSprites", StringComparison.OrdinalIgnoreCase)
+            ? WorldbookMode.WithSprites
+            : WorldbookMode.TextOnly;
+        entry.Characters.Clear();
+        if (p.TryGetProperty("characters", out var rows) && rows.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var row in rows.EnumerateArray())
+            {
+                var name = row.TryGetProperty("name", out var n) ? (n.GetString() ?? "").Trim() : "";
+                if (name.Length == 0) continue;
+                entry.Characters.Add(new WorldbookCharacter
+                {
+                    Name = name,
+                    Gender = row.TryGetProperty("gender", out var g) ? (g.GetString() ?? "女") : "女",
+                    Personality = row.TryGetProperty("personality", out var pf) ? (pf.GetString() ?? "") : "",
+                    Description = row.TryGetProperty("description", out var d) ? (d.GetString() ?? "") : "",
+                });
+            }
+        }
+
+        await _worlds.SaveAsync(entry);
+        Emit("data.changed", new { what = "worldbook" });
+        return new { ok = true, world = WorldbookOf(entry), message = $"「{entry.Title}」已写进盘。" };
+    }
+
+    /// <summary><c>worldbook.remove?id</c>：删掉一份世界书；盘上本来就没有时如实说。</summary>
+    private async Task<object?> WorldbookRemoveAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "worldbook.remove 需要 {id}。");
+        if (!await _worlds.DeleteAsync(id))
+            throw new WebBridgeException("E_REJECTED", "这份世界书盘上本来就没有（可能已经被删了）：" + id);
+        Emit("data.changed", new { what = "worldbook" });
+        return new { ok = true, id, message = "已从盘上删掉。" };
+    }
+
+    /// <summary>
+    /// <c>worldbook.generate</c>：{prompt, mode}。让 WorldbookGenerator 造一份并落盘；
+    /// 没配模型时这里会抛错，前端照原话上屏，不编一份假设定。
+    /// </summary>
+    private async Task<object?> WorldbookGenerateAsync(JsonElement p)
+    {
+        var prompt = OptionalText(p, "prompt").Trim();
+        if (prompt.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "worldbook.generate 需要 {prompt}：一句话说明你想要什么样的世界。");
+        var mode = string.Equals(OptionalText(p, "mode"), "WithSprites", StringComparison.OrdinalIgnoreCase)
+            ? WorldbookMode.WithSprites
+            : WorldbookMode.TextOnly;
+        var entry = await _worlds.GenerateAsync(prompt, mode);
+        Emit("data.changed", new { what = "worldbook" });
+        return new { ok = true, world = WorldbookOf(entry), message = $"「{entry.Title}」已建好，可以直接改。" };
+    }
+
+    /// <summary><c>worldbook.polish?id</c>：让 AI 在这份已有的世界书上润色，原文没改动时把原因带回来。</summary>
+    private async Task<object?> WorldbookPolishAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "worldbook.polish 需要 {id}。");
+        var entry = await _worlds.GetAsync(id)
+                    ?? throw new WebBridgeException("E_NOT_FOUND", "盘上没有这份世界书，润色不了：" + id);
+        var (ok, message) = await _worlds.PolishAsync(entry);
+        Emit("data.changed", new { what = "worldbook" });
+        return new { ok, message, world = WorldbookOf(entry) };
     }
 
     /// <summary>

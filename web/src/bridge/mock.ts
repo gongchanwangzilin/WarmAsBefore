@@ -243,6 +243,45 @@ const MOCK_NOVELS = [
   },
 ];
 
+/** 假场景库：一条，引用假地图里的书房，用来验「引用地图场景」与「变换规则」。 */
+const MOCK_SCENELIB = [
+  {
+    id: 'sl-demo',
+    name: '书房夜读',
+    note: '灯下补书',
+    mapSceneRef: 'sc-study',
+    aiRules: '深夜自动把灯光调暗。',
+    modes: [{ id: 'sm-night', name: '夜灯' }],
+  },
+];
+
+/** 假世界书：一份，用来验列表与编辑器的版式。 */
+const MOCK_WORLDS: {
+  id: string;
+  title: string;
+  description: string;
+  userDescription: string;
+  mode: string;
+  coverImageUrl: string;
+  aiPolished: boolean;
+  createdAt: string;
+  characters: { name: string; gender: string; personality: string; description: string; spriteUrl: string }[];
+}[] = [
+  {
+    id: 'w-demo',
+    title: '雨夜旧城',
+    description: '只在雨夜出现的旧城：路灯是暖黄的，街角有一家开到天亮的糖水铺。',
+    userDescription: '一座只在雨夜出现的旧城。',
+    mode: 'TextOnly',
+    coverImageUrl: '',
+    aiPolished: false,
+    createdAt: '2026-11-20T09:00:00.000Z',
+    characters: [
+      { name: '沈砚', gender: '女', personality: '安静，记仇也记好', description: '糖水铺的常客，总在同一个位置坐到天亮。', spriteUrl: '' },
+    ],
+  },
+];
+
 /** 假存档：一份，主角是上面那位，地点取假地图里的书房，主界面的读数就都有来源。 */
 const MOCK_SAVES = [
   {
@@ -818,6 +857,82 @@ const handlers = {
     if (!hit) throw { code: 'E_BAD_PARAMS' as const, message: '地图上没有这一页。' };
     MOCK_MAP.currentSceneId = hit.id;
     return { ok: true, route: [hit.id], seconds: 6 };
+  },
+  'scenelib.list': () => ({
+    entries: MOCK_SCENELIB.map((row) => ({
+      ...row,
+      mapSceneName: row.mapSceneRef
+        ? (MOCK_MAP.locations.flatMap((loc) => loc.scenes).find((sc) => sc.id === row.mapSceneRef)?.name ?? row.mapSceneRef)
+        : '',
+      modes: row.modes.map((mode) => ({ ...mode })),
+    })),
+    scenes: MOCK_MAP.locations.flatMap((loc) => loc.scenes).map((sc) => ({ id: sc.id, name: sc.name })),
+    activeEntryId: '',
+    activeModeId: '',
+  }),
+  'scenelib.mapScene': (params: Params<'scenelib.mapScene'>) => {
+    const row = MOCK_SCENELIB.find((entry) => entry.id === params.entryId);
+    if (!row) throw { code: 'E_NOT_FOUND' as const, message: '场景库里没有这一条。' };
+    row.mapSceneRef = params.sceneId;
+    const scene = MOCK_MAP.locations.flatMap((loc) => loc.scenes).find((sc) => sc.id === params.sceneId);
+    return {
+      ok: true,
+      entryId: row.id,
+      mapSceneRef: params.sceneId,
+      mapSceneName: scene?.name ?? '',
+      message: params.sceneId ? `现在复用地图上的「${scene?.name ?? params.sceneId}」。` : '不再引用地图场景。',
+    };
+  },
+  'scenelib.rules': (params: Params<'scenelib.rules'>) => {
+    const row = MOCK_SCENELIB.find((entry) => entry.id === params.entryId);
+    if (!row) throw { code: 'E_NOT_FOUND' as const, message: '场景库里没有这一条。' };
+    row.aiRules = params.rules;
+    return { ok: true, entryId: row.id, rules: row.aiRules, message: params.rules ? '规则已存下（浏览器里是内存）。' : '规则清空了。' };
+  },
+  'worldbook.list': () => ({
+    worlds: MOCK_WORLDS.map((row) => ({
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      mode: row.mode,
+      characters: row.characters.length,
+      createdAt: row.createdAt,
+    })),
+  }),
+  'worldbook.get': (params: Params<'worldbook.get'>) => {
+    const row = MOCK_WORLDS.find((w) => w.id === params.id);
+    if (!row) throw { code: 'E_NOT_FOUND' as const, message: '盘上没有这份世界书。' };
+    return { world: structuredClone(row) };
+  },
+  'worldbook.save': (params: Params<'worldbook.save'>) => {
+    const id = params.id && params.id.length > 0 ? params.id : 'w-' + Math.random().toString(36).slice(2, 8);
+    const world = {
+      id,
+      title: params.title,
+      description: params.description,
+      userDescription: params.userDescription,
+      mode: params.mode,
+      coverImageUrl: '',
+      aiPolished: false,
+      createdAt: new Date().toISOString(),
+      characters: params.characters.map((c) => ({ ...c, spriteUrl: '' })),
+    };
+    const at = MOCK_WORLDS.findIndex((w) => w.id === id);
+    if (at < 0) MOCK_WORLDS.push(world);
+    else MOCK_WORLDS[at] = world;
+    return { ok: true, world: structuredClone(world), message: `「${world.title}」已写进盘（浏览器里存内存）。` };
+  },
+  'worldbook.remove': (params: Params<'worldbook.remove'>) => {
+    const at = MOCK_WORLDS.findIndex((w) => w.id === params.id);
+    if (at < 0) throw { code: 'E_REJECTED' as const, message: '盘上本来就没有这份世界书。' };
+    MOCK_WORLDS.splice(at, 1);
+    return { ok: true, id: params.id, message: '已从盘上删掉（浏览器里是内存）。' };
+  },
+  'worldbook.generate': () => {
+    throw { code: 'E_REJECTED' as const, message: '浏览器里的假后端没有模型：造世界要在应用里、配了模型之后才能跑。' };
+  },
+  'worldbook.polish': () => {
+    throw { code: 'E_REJECTED' as const, message: '浏览器里的假后端没有模型：润色要在应用里、配了模型之后才能跑。' };
   },
   'chatimport.preview': (params: Params<'chatimport.preview'>) => {
     if (params.pick) {
