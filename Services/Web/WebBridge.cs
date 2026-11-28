@@ -357,6 +357,15 @@ public sealed class WebBridge
         "novels.list" => await NovelsListAsync(),
         "novels.import" => await NovelsImportAsync(),
         "novels.delete" => await NovelsDeleteAsync(p),
+        "figures.list" => await FiguresListAsync(),
+        "figures.preview" => await FiguresPreviewAsync(p),
+        "figures.import" => await FiguresImportAsync(p),
+        "figures.delete" => await FiguresDeleteAsync(p),
+        "figures.bind" => await FiguresBindAsync(p),
+        "figures.unbind" => await FiguresUnbindAsync(p),
+        "figures.motion.importFrames" => await FiguresMotionFramesAsync(p),
+        "figures.motion.importVideo" => await FiguresMotionVideoAsync(p),
+        "figures.generate" => await FiguresGenerateAsync(p),
         "app.info" => AppInfoJson(),
         "pet.sfx" => PetSfx(p),
         "shop.catalog" => await ShopCatalogAsync(),
@@ -367,6 +376,13 @@ public sealed class WebBridge
         "shop.sync" => await ShopSyncAsync(p),
         "map.state" => await MapStateAsync(),
         "map.travel" => await MapTravelAsync(p),
+        "map.search" => await MapSearchAsync(p),
+        "map.amapKey.set" => MapAmapKeySet(p),
+        "map.build" => await MapBuildAsync(p),
+        "map.adopt" => await MapAdoptAsync(p),
+        "map.importJson" => await MapImportJsonAsync(),
+        "map.exportJson" => await MapExportJsonAsync(),
+        "map.background.fill" => await MapBackgroundFillAsync(p),
         "cloud.list" => await CloudListAsync(),
         "cloud.sync" => await CloudSyncNowAsync(),
         "import.zip" => await ImportZipAsync(),
@@ -665,6 +681,493 @@ public sealed class WebBridge
         if (rel is null) throw new WebBridgeException("E_BACKEND", "这张图没能写成头像（角色不存在或格式不支持）。");
         Emit("data.changed", new { what = "characters" });
         return new { canceled = false, avatarUrl = AssetUrl(rel) };
+    }
+
+    // ==================== 地图生成器（检索 / 取片 / 导入 / 导出） ====================
+
+    /// <summary>地图检索与取片：把真实地点变成一张能走的地图。</summary>
+    private MapImportService? MapImporter => Application.Current?.Handler?.MauiContext?.Services?
+        .GetService(typeof(MapImportService)) as MapImportService;
+
+    /// <summary>给还缺背景的场景补 AI 图（要开到画面生成）。</summary>
+    private MapBackgroundService? MapBackgrounds => Application.Current?.Handler?.MauiContext?.Services?
+        .GetService(typeof(MapBackgroundService)) as MapBackgroundService;
+
+    /// <summary>一条检索结果从请求里读回来（前端把上次给它的那条原样送回来，宿主不存悬空状态）。</summary>
+    private static MapSearchHit ReadMapHit(JsonElement p)
+    {
+        double Num(string name)
+            => p.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : 0;
+
+        return new MapSearchHit
+        {
+            Name = OptionalText(p, "name"),
+            AdminPath = OptionalText(p, "adminPath"),
+            Kind = OptionalText(p, "kind"),
+            PlaceId = OptionalText(p, "placeId"),
+            Latitude = Num("latitude"),
+            Longitude = Num("longitude"),
+            Source = OptionalText(p, "source"),
+            South = Num("south"),
+            West = Num("west"),
+            North = Num("north"),
+            East = Num("east"),
+        };
+    }
+
+    private static MapImportOptions ReadMapOptions(JsonElement p)
+    {
+        var radius = p.TryGetProperty("radius", out var r) && r.ValueKind == JsonValueKind.Number ? r.GetDouble() : 500;
+        return new MapImportOptions
+        {
+            RadiusMeters = Math.Clamp(radius, 50, MapImportOptions.MaxRadiusMeters),
+            UseHitBoundingBox = OptionalBool(p, "useBox") ?? false,
+        };
+    }
+
+    private static object DescribeMapBuild(MapBuildResult built) => new
+    {
+        roads = built.Roads,
+        buildings = built.Buildings,
+        namedPlaces = built.NamedPlaces,
+        junctions = built.Junctions,
+        regions = built.Regions,
+        extent = built.Extent,
+        warning = built.Warning,
+        truncated = built.Truncated,
+        scaleText = built.ScaleText,
+        sceneCount = built.Map.AllScenes.Count(),
+        message = $"这一片实际取到：{built.Roads} 段道路 · {built.Buildings} 栋建筑 · {built.NamedPlaces} 个带名字的地点 · {built.Junctions} 个路口",
+    };
+
+    /// <summary><c>map.amapKey.set</c>：记下高德 Key（存 Preferences）；留空就是回到开放街道图。</summary>
+    private object? MapAmapKeySet(JsonElement p)
+    {
+        var importer = MapImporter ?? throw new WebBridgeException("E_BACKEND", "地图导入服务没有注册到 DI，存不了 Key。");
+        var key = OptionalText(p, "key").Trim();
+        importer.AmapKey = key;
+        return new
+        {
+            ok = true,
+            hasKey = importer.HasAmapKey,
+            message = key.Length == 0 ? "已清空高德 Key：检索回到开放街道图。" : "高德 Key 存好了，下次检索改走高德。",
+        };
+    }
+
+    /// <summary>
+    /// <c>map.search</c>：按地名或「120.15,30.27」这样的经纬度找一片地方。
+    /// 高德与开放街道图两边都会问；高德挂了顶上来的事由 <c>note</c> 说明。
+    /// </summary>
+    private async Task<object?> MapSearchAsync(JsonElement p)
+    {
+        var importer = MapImporter ?? throw new WebBridgeException("E_BACKEND", "地图导入服务没有注册到 DI，搜不了。");
+        var query = OptionalText(p, "query").Trim();
+        if (query.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "map.search 需要 {query}：城市、区县、街道或经纬度。");
+        var hits = await importer.SearchAsync(query, CancellationToken.None);
+        return new
+        {
+            query,
+            hits = hits.Select(hit => new
+            {
+                name = hit.Name,
+                adminPath = hit.AdminPath,
+                kind = hit.Kind,
+                placeId = hit.PlaceId,
+                latitude = hit.Latitude,
+                longitude = hit.Longitude,
+                source = hit.Source,
+                sourceLabel = hit.SourceLabel,
+                south = hit.South,
+                west = hit.West,
+                north = hit.North,
+                east = hit.East,
+                hasBox = hit.HasBoundingBox,
+                title = hit.Title,
+                subtitle = hit.Subtitle,
+                boxWidthMeters = Math.Round(hit.BoxWidthMeters),
+                boxHeightMeters = Math.Round(hit.BoxHeightMeters),
+            }).ToList(),
+            note = importer.LastSearchNote,
+            message = hits.Count == 0 ? "两边都没找到这一片：写全一点试试（「杭州市上城区」比「上城区」准）。" : $"找到 {hits.Count} 处。",
+        };
+    }
+
+    /// <summary><c>map.build</c>：只数这一片有多少路、多少楼（不落盘、不改地图）。</summary>
+    private async Task<object?> MapBuildAsync(JsonElement p)
+    {
+        var importer = MapImporter ?? throw new WebBridgeException("E_BACKEND", "地图导入服务没有注册到 DI，取不了片。");
+        var built = await importer.FetchAsync(ReadMapHit(p), ReadMapOptions(p), CancellationToken.None);
+        return DescribeMapBuild(built);
+    }
+
+    /// <summary><c>map.adopt</c>：取片并把它变成当前这一局的地图（这一步之后走路、天气都按新图来）。</summary>
+    private async Task<object?> MapAdoptAsync(JsonElement p)
+    {
+        var importer = MapImporter ?? throw new WebBridgeException("E_BACKEND", "地图导入服务没有注册到 DI，取不了片。");
+        var built = await importer.FetchAsync(ReadMapHit(p), ReadMapOptions(p), CancellationToken.None);
+        if (!built.Map.AllScenes.Any())
+            throw new WebBridgeException("E_REJECTED", "这一片一个建筑或店铺都没有，导进游戏也是一张空图：换个地点或把半径调大。");
+        var message = await _map.AdoptAsync(built.Map);
+        Emit("data.changed", new { what = "map" });
+        return new { ok = true, message, sceneCount = built.Map.AllScenes.Count() };
+    }
+
+    /// <summary><c>map.importJson</c>：导入一份自己准备的地图 JSON（形状与路名，背景另说）。</summary>
+    private async Task<object?> MapImportJsonAsync()
+    {
+        var message = await _map.ImportAsync();
+        var ok = message.StartsWith("已导入", StringComparison.Ordinal);
+        var cancelled = message.StartsWith("已取消", StringComparison.Ordinal);
+        if (ok) Emit("data.changed", new { what = "map" });
+        return new { ok, cancelled, message };
+    }
+
+    /// <summary><c>map.exportJson</c>：把当前地图导出成 JSON（系统保存对话框）。</summary>
+    private async Task<object?> MapExportJsonAsync()
+    {
+        var message = await _map.ExportAsync();
+        var ok = message.StartsWith("已导出", StringComparison.Ordinal);
+        var cancelled = message.StartsWith("已取消", StringComparison.Ordinal);
+        return new { ok, cancelled, message };
+    }
+
+    /// <summary>
+    /// <c>map.background.fill</c>：给还缺背景的场景补一批 AI 图（最多 12 张，一次一批）。
+    /// 没开画面生成时把宿主原话交给界面，不假装画过。
+    /// </summary>
+    private async Task<object?> MapBackgroundFillAsync(JsonElement p)
+    {
+        var backgrounds = MapBackgrounds ?? throw new WebBridgeException("E_BACKEND", "地图背景服务没有注册到 DI，补不了图。");
+        if (!backgrounds.Enabled)
+            throw new WebBridgeException("E_REJECTED", "画面生成没有开启（设置 → AI → 画面生成），补不了背景。");
+        var limit = p.TryGetProperty("limit", out var l) && l.ValueKind == JsonValueKind.Number ? l.GetInt32() : 6;
+        var result = await backgrounds.FillMissingAsync(_map.Map, limit, null, CancellationToken.None);
+        // FillMissingAsync 自己会存，改完把新的背景数说清楚。
+        await _map.SaveAsync();
+        Emit("data.changed", new { what = "map" });
+        return new
+        {
+            done = result.Done,
+            failed = result.Failed,
+            total = result.Total,
+            message = result.Message ?? (result.AllOk ? $"补好了 {result.Done} 张。" : $"补好 {result.Done} 张，{result.Failed} 张没成。"),
+        };
+    }
+
+    // ==================== 立绘 / 形象包（FigurePack） ====================
+
+    /// <summary>形象包服务：读包、渲染合成图、绑定到角色。</summary>
+    private Modules.Outfit.FigurePackService? Figures => Application.Current?.Handler?.MauiContext?.Services?
+        .GetService(typeof(Modules.Outfit.FigurePackService)) as Modules.Outfit.FigurePackService;
+
+    /// <summary>素材流水线：AI 出部件表并切图、从帧序列/视频导入动作。</summary>
+    private Modules.Outfit.OutfitAssetPipeline? Pipeline => Application.Current?.Handler?.MauiContext?.Services?
+        .GetService(typeof(Modules.Outfit.OutfitAssetPipeline)) as Modules.Outfit.OutfitAssetPipeline;
+
+    /// <summary>
+    /// <c>figures.list</c>：所有形象包 + 每个角色当前绑的是哪一个。
+    /// 一组给出，前端才知道「这个包绑在谁身上」，不用再单独问一次。
+    /// </summary>
+    private async Task<object?> FiguresListAsync()
+    {
+        var figures = Figures ?? throw new WebBridgeException("E_BACKEND", "形象包服务没有注册到 DI，读不了包。");
+        var packs = await figures.ListPacksAsync();
+        var all = await _characters.ListAsync();
+        return new
+        {
+            packs = packs.Select(info => new
+            {
+                id = info.Id,
+                name = info.Name,
+                parts = info.PartCount,
+                outfits = info.OutfitCount,
+                schemes = info.SchemeCount,
+                motions = info.MotionCount,
+            }).ToList(),
+            characters = all.Select(ch => new
+            {
+                id = ch.Profile.Id,
+                name = ch.Profile.Name,
+                figurePackId = ch.FigurePackId ?? "",
+            }).ToList(),
+            hasVideoFrames = Modules.Outfit.OutfitAssetPipeline.HasVideoFrameExtractor,
+        };
+    }
+
+    /// <summary><c>figures.preview</c>：渲染一张合成图（静态或动作第 n 帧）交给前端显示。</summary>
+    private async Task<object?> FiguresPreviewAsync(JsonElement p)
+    {
+        var figures = Figures ?? throw new WebBridgeException("E_BACKEND", "形象包服务没有注册到 DI，渲染不了。");
+        var packId = OptionalText(p, "packId");
+        if (packId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "figures.preview 需要 {packId}。");
+        var outfitId = OptionalText(p, "outfitId");
+        var schemeId = OptionalText(p, "schemeId");
+        var emotion = OptionalText(p, "emotion");
+        var motionId = OptionalText(p, "motionId");
+        var frame = p.TryGetProperty("frame", out var f) && f.ValueKind == JsonValueKind.Number ? f.GetInt32() : 0;
+
+        var path = motionId.Length > 0
+            ? await figures.RenderMotionAsync(packId, outfitId, schemeId, motionId, frame, 540, 960)
+            : await figures.RenderAsync(packId, outfitId, schemeId, emotion, 540, 960);
+        if (path is null)
+            throw new WebBridgeException("E_BACKEND", "这张合成图渲染不出来：包的贴图可能缺了。");
+        return new { packId, url = AssetUrl(FigureRelative(path, figures)) };
+    }
+
+    /// <summary>渲染缓存落在包目录里，转成存储根下的相对路径就能挂到 wab.assets 上。</summary>
+    private static string FigureRelative(string absPath, Modules.Outfit.FigurePackService figures)
+    {
+        var root = figures.FiguresRoot.Replace('\\', '/');
+        var path = absPath.Replace('\\', '/');
+        var at = path.IndexOf("/assets/figures/", StringComparison.OrdinalIgnoreCase);
+        return at >= 0 ? path[(at + 1)..] : path.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+            ? "assets/figures" + path[root.Length..]
+            : path;
+    }
+
+    /// <summary>
+    /// <c>figures.import</c>：把 zip 形象包解开装进 <c>assets/figures/&lt;id&gt;</c>。
+    /// 目录里已经有同 id 的包时先回 <c>needsOverwrite=true</c>，由界面问一句再带 overwrite 重来 ——
+    /// 覆盖会把旧贴图删掉，不能替用户点头。
+    /// </summary>
+    private async Task<object?> FiguresImportAsync(JsonElement p)
+    {
+        var figures = Figures ?? throw new WebBridgeException("E_BACKEND", "形象包服务没有注册到 DI，导不进去。");
+        var overwrite = OptionalBool(p, "overwrite") ?? false;
+
+        var pick = await MainThread.InvokeOnMainThreadAsync(async () => await FilePicker.Default.PickAsync(
+            new PickOptions
+            {
+                PickerTitle = "选择形象包 zip",
+                FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+                {
+                    [DevicePlatform.WinUI] = new[] { ".zip" },
+                    [DevicePlatform.Android] = new[] { "application/zip" },
+                }),
+            }));
+        if (pick is null) return new { canceled = true, needsOverwrite = false, id = "", message = "" };
+
+        var root = figures.FiguresRoot;
+        Directory.CreateDirectory(root);
+        var temp = Path.Combine(Path.GetTempPath(), "wab-figure-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            Directory.CreateDirectory(temp);
+            string? packId = null;
+            using (var zip = System.IO.Compression.ZipFile.OpenRead(pick.FullPath))
+            {
+                foreach (var entry in zip.Entries)
+                {
+                    // 路径先展开再校验前缀：zip 里写 ../ 不能把文件扔到包外面去。
+                    var target = Path.GetFullPath(Path.Combine(temp, entry.FullName));
+                    if (!target.StartsWith(Path.GetFullPath(temp) + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                        && target != Path.GetFullPath(temp))
+                        throw new WebBridgeException("E_REJECTED", "这个 zip 里有跳目录的条目（..），没有导入。");
+                    if (entry.FullName.EndsWith('/')) { Directory.CreateDirectory(target); continue; }
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    using (var source = entry.Open())
+                    using (var sink = File.Create(target))
+                        await source.CopyToAsync(sink);
+                    if (packId is null && Path.GetFileName(entry.FullName).Equals("figure.json", StringComparison.OrdinalIgnoreCase))
+                        packId = Path.GetFileName(Path.GetDirectoryName(target));
+                }
+            }
+
+            // figure.json 里声明的 id 更权威；读不出来就用目录名，再不行用 zip 文件名。
+            var manifest = Directory.EnumerateFiles(temp, "figure.json", SearchOption.AllDirectories).FirstOrDefault();
+            if (manifest is not null)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(manifest));
+                    if (doc.RootElement.TryGetProperty("Id", out var idEl) && idEl.ValueKind == JsonValueKind.String)
+                        packId = idEl.GetString();
+                    else if (doc.RootElement.TryGetProperty("id", out var idEl2) && idEl2.ValueKind == JsonValueKind.String)
+                        packId = idEl2.GetString();
+                }
+                catch (Exception ex)
+                {
+                    App.WriteLog("WebBridge.FiguresImport manifest -> " + ex.Message);
+                }
+            }
+            if (string.IsNullOrWhiteSpace(packId))
+                packId = Path.GetFileNameWithoutExtension(pick.FileName);
+            packId = (packId ?? "").Trim();
+            if (!Modules.Outfit.FigurePackService.IsValidPackId(packId))
+                throw new WebBridgeException("E_REJECTED", "这个 zip 没有可用的包 id（不能带路径分隔符或 ..）。");
+
+            var targetDir = Path.Combine(root, packId!);
+            if (Directory.Exists(targetDir))
+            {
+                if (!overwrite)
+                {
+                    SafeDeleteDir(temp);
+                    return new { canceled = false, needsOverwrite = true, id = packId, message = $"已经有「{packId}」这个包了。" };
+                }
+                Directory.Delete(targetDir, true);
+            }
+            Directory.Move(temp, targetDir);
+            figures.Invalidate(packId);
+            Emit("data.changed", new { what = "figures" });
+            return new { canceled = false, needsOverwrite = false, id = packId, message = $"形象包「{packId}」导入完成。" };
+        }
+        catch (WebBridgeException) { SafeDeleteDir(temp); throw; }
+        catch (Exception ex)
+        {
+            SafeDeleteDir(temp);
+            App.WriteLog("WebBridge.FiguresImport -> " + ex);
+            throw new WebBridgeException("E_BACKEND", "导入失败：" + ex.Message);
+        }
+    }
+
+    private static void SafeDeleteDir(string dir)
+    {
+        try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        catch (Exception ex) { App.WriteLog("WebBridge.SafeDeleteDir -> " + ex.Message); }
+    }
+
+    /// <summary><c>figures.delete</c>：删掉一个形象包（绑着它的角色会回到旧版立绘）。</summary>
+    private async Task<object?> FiguresDeleteAsync(JsonElement p)
+    {
+        var figures = Figures ?? throw new WebBridgeException("E_BACKEND", "形象包服务没有注册到 DI，删不了。");
+        var packId = OptionalText(p, "packId").Trim();
+        if (packId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "figures.delete 需要 {packId}。");
+        if (!Modules.Outfit.FigurePackService.IsValidPackId(packId)) throw new WebBridgeException("E_BAD_PARAMS", "包 id 不合法。");
+        var dir = figures.PackDirectory(packId);
+        if (!Directory.Exists(dir)) throw new WebBridgeException("E_REJECTED", "这个包已经不在了。");
+        SafeDeleteDir(dir);
+        figures.Invalidate(packId);
+        Emit("data.changed", new { what = "figures" });
+        return new { ok = true, packId };
+    }
+
+    /// <summary><c>figures.bind</c>：把形象包绑到角色身上（写 <c>CharacterData.FigurePackId</c>）。</summary>
+    private async Task<object?> FiguresBindAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId").Trim();
+        var packId = OptionalText(p, "packId").Trim();
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "figures.bind 需要 {charId, packId}。");
+        var all = await _characters.ListAsync();
+        var ch = all.FirstOrDefault(row => row.Profile.Id == charId)
+            ?? throw new WebBridgeException("E_REJECTED", "没有这个角色。");
+        if (!await _characters.UpdateAsync(ch with { FigurePackId = packId }))
+            throw new WebBridgeException("E_BACKEND", "绑定失败：角色资料没能写进盘。");
+        Emit("data.changed", new { what = "characters" });
+        return new { ok = true, charId, packId };
+    }
+
+    /// <summary><c>figures.unbind</c>：解绑，回到旧版立绘素材。</summary>
+    private async Task<object?> FiguresUnbindAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId").Trim();
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "figures.unbind 需要 {charId}。");
+        var all = await _characters.ListAsync();
+        var ch = all.FirstOrDefault(row => row.Profile.Id == charId)
+            ?? throw new WebBridgeException("E_REJECTED", "没有这个角色。");
+        if (!await _characters.UpdateAsync(ch with { FigurePackId = "" }))
+            throw new WebBridgeException("E_BACKEND", "解绑失败：角色资料没能写进盘。");
+        Emit("data.changed", new { what = "characters" });
+        return new { ok = true, charId };
+    }
+
+    /// <summary><c>figures.motion.importFrames</c>：选一串帧图当动作（顺序按选中的顺序）。</summary>
+    private async Task<object?> FiguresMotionFramesAsync(JsonElement p)
+    {
+        var pipeline = Pipeline ?? throw new WebBridgeException("E_BACKEND", "素材流水线没有注册到 DI，导不进来。");
+        var packId = OptionalText(p, "packId").Trim();
+        var motionId = OptionalText(p, "motionId").Trim();
+        if (packId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "figures.motion.importFrames 需要 {packId}。");
+        if (motionId.Length == 0) motionId = "walk";
+        var fps = p.TryGetProperty("fps", out var f) && f.ValueKind == JsonValueKind.Number ? f.GetDouble() : 10;
+        if (fps is < 1 or > 30) throw new WebBridgeException("E_REJECTED", "帧率要在 1–30 之间。");
+        var loop = OptionalBool(p, "loop") ?? true;
+
+        var picks = await MainThread.InvokeOnMainThreadAsync(async () => await FilePicker.Default.PickMultipleAsync(
+            new PickOptions
+            {
+                PickerTitle = "选择动作帧（按文件名顺序）",
+                FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+                {
+                    [DevicePlatform.WinUI] = new[] { ".png", ".jpg", ".jpeg", ".webp", ".bmp" },
+                    [DevicePlatform.Android] = new[] { "image/*" },
+                }),
+            }));
+        var files = picks?.Where(item => item is not null).Select(item => item!.FullPath).ToList() ?? new List<string>();
+        if (files.Count == 0) return new { canceled = true, message = "", frames = 0 };
+
+        var result = await pipeline.ImportMotionFromFramesAsync(packId, motionId, files, (int)Math.Round(1000.0 / fps), loop);
+        if (!result.Success) throw new WebBridgeException("E_REJECTED", result.Message);
+        Emit("data.changed", new { what = "figures" });
+        return new { canceled = false, message = result.Message, frames = result.FrameCount };
+    }
+
+    /// <summary><c>figures.motion.importVideo</c>：透明背景视频抽帧成动作（本机没 ffmpeg 就如实说）。</summary>
+    private async Task<object?> FiguresMotionVideoAsync(JsonElement p)
+    {
+        var pipeline = Pipeline ?? throw new WebBridgeException("E_BACKEND", "素材流水线没有注册到 DI，导不进来。");
+        if (!Modules.Outfit.OutfitAssetPipeline.HasVideoFrameExtractor)
+            throw new WebBridgeException("E_REJECTED", "本机没找到 ffmpeg，视频抽帧不可用；把视频拆成 PNG 帧再导入即可。");
+        var packId = OptionalText(p, "packId").Trim();
+        if (packId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "figures.motion.importVideo 需要 {packId}。");
+        var motionId = OptionalText(p, "motionId").Trim();
+        if (motionId.Length == 0) motionId = "walk";
+        var fps = p.TryGetProperty("fps", out var f) && f.ValueKind == JsonValueKind.Number ? f.GetDouble() : 10;
+        if (fps is < 1 or > 30) throw new WebBridgeException("E_REJECTED", "帧率要在 1–30 之间。");
+        var loop = OptionalBool(p, "loop") ?? true;
+
+        var pick = await MainThread.InvokeOnMainThreadAsync(async () => await FilePicker.Default.PickAsync(
+            new PickOptions
+            {
+                PickerTitle = "选择透明背景视频",
+                FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+                {
+                    [DevicePlatform.WinUI] = new[] { ".mp4", ".mov", ".webm", ".mkv" },
+                    [DevicePlatform.Android] = new[] { "video/*" },
+                }),
+            }));
+        if (pick is null) return new { canceled = true, message = "", frames = 0 };
+
+        var result = await pipeline.ImportMotionFromVideoAsync(packId, motionId, pick.FullPath, fps, loop);
+        if (!result.Success) throw new WebBridgeException("E_REJECTED", result.Message);
+        Emit("data.changed", new { what = "figures" });
+        return new { canceled = false, message = result.Message, frames = result.FrameCount };
+    }
+
+    /// <summary>
+    /// <c>figures.generate</c>：让生图模型画一张部件素材表，按网格切件写进包。
+    /// 生图本身要配置并花钱，没开就照宿主原话回去。
+    /// </summary>
+    private async Task<object?> FiguresGenerateAsync(JsonElement p)
+    {
+        var pipeline = Pipeline ?? throw new WebBridgeException("E_BACKEND", "素材流水线没有注册到 DI，生成不了。");
+        var packId = OptionalText(p, "packId").Trim();
+        var prompt = OptionalText(p, "prompt").Trim();
+        if (packId.Length == 0 || prompt.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "figures.generate 需要 {packId, prompt}。");
+        if (!Modules.Outfit.FigurePackService.IsValidPackId(packId))
+            throw new WebBridgeException("E_REJECTED", "包 id 不合法：不能带路径分隔符、..、首尾点或非法文件名字符。");
+        var rows = p.TryGetProperty("rows", out var r) && r.ValueKind == JsonValueKind.Number ? r.GetInt32() : 2;
+        var columns = p.TryGetProperty("columns", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetInt32() : 2;
+        if (rows is < 1 or > 8 || columns is < 1 or > 8)
+            throw new WebBridgeException("E_REJECTED", "行数/列数要在 1–8 之间。");
+        var slot = OptionalText(p, "slot").Trim();
+        var name = OptionalText(p, "name").Trim();
+
+        var result = await pipeline.GeneratePartsAsync(
+            packId,
+            prompt,
+            new Modules.Outfit.OutfitSliceOptions
+            {
+                Rows = rows,
+                Columns = columns,
+                DefaultSlot = slot.Length == 0 ? "accessory" : slot,
+                PackName = name.Length == 0 ? packId : name,
+            },
+            null,
+            "1024x1024");
+        if (!result.Success) throw new WebBridgeException("E_REJECTED", result.Message);
+        Emit("data.changed", new { what = "figures" });
+        return new { ok = true, packId, message = result.Message, files = result.WrittenFiles.Count };
     }
 
     // ==================== 用量统计 ====================

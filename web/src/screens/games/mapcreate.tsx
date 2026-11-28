@@ -1,16 +1,18 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Glass } from '../../components/Glass';
 import { GlassButton } from '../../components/GlassButton';
 import { GlassSlider } from '../../components/GlassSlider';
 import { PageShell } from '../../components/PageShell';
-import { PageHeader, Select } from '../../components/kit';
+import { PageHeader } from '../../components/kit';
+import type { MapBuildView, MapHitRow } from '../../bridge/protocol';
 import type { ScreenProps } from '../types';
-import { Cap, FormRow, Inert, InlineField, Section, ToolRow, Well } from './parts';
+import { Cap, InlineField, Section, ToolRow, Well } from './parts';
 
 /**
  * 创建地图：Views/Games/MapCreatePage.xaml（343 行）+ 同名 code-behind。
- * ① 找地方 → ② 取多大一片 → ③ 预览与导入 → ④ 背景 → ⑤ 地图天气 → ⑥ 自己的文件 / 高德 Key / 判灯。
- * 默认值取自 MapCreateViewModel：半径 500 米、跟随用户天气、判灯关着、AI 出图未开启。
+ * 找地方 → 取多大一片 → 数一下这一片有什么 → 导入到游戏 → 补背景 → 自己的 JSON。
+ * 检索与取片走 MapImportService（高德 / 开放街道图），落地走 MapService.AdoptAsync，
+ * 背景走 MapBackgroundService（要开画面生成，没开就照原话回）。
  */
 
 const PRESETS: { label: string; radius: number }[] = [
@@ -25,11 +27,7 @@ const BATCHES = [
   { value: '12 张', label: '12 张' },
 ];
 
-const WEATHER_CHOICES = [
-  { value: 'user', label: '跟随用户天气' },
-  { value: 'map', label: '地图当地天气' },
-  { value: 'custom', label: '自定义地点天气' },
-];
+const batchCount = (label: string) => Number(label.replace(/[^0-9]/g, '')) || 3;
 
 function radiusLabel(radius: number) {
   const span = radius * 2;
@@ -40,22 +38,90 @@ function radiusLabel(radius: number) {
   return `取中心点周围 ${text}`;
 }
 
-export function MapCreate({ back }: ScreenProps) {
+export function MapCreate({ bridge, back }: ScreenProps) {
   const [query, setQuery] = useState('');
   const [radius, setRadius] = useState(500);
-  const [weather, setWeather] = useState('user');
   const [batch, setBatch] = useState('3 张');
+  const [hits, setHits] = useState<MapHitRow[]>([]);
+  const [chosen, setChosen] = useState<MapHitRow | null>(null);
+  const [built, setBuilt] = useState<MapBuildView | null>(null);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
   const [amapKey, setAmapKey] = useState('');
-  const [googleKey, setGoogleKey] = useState('');
-  const [city, setCity] = useState('');
-  const [signalAmap, setSignalAmap] = useState(false);
+
+  useEffect(() => {
+    void bridge
+      .request('map.state', {})
+      .then(() => undefined)
+      .catch(() => undefined);
+  }, [bridge]);
+
+  const run = useCallback(
+    async (work: () => Promise<string>) => {
+      if (busy) return;
+      setBusy(true);
+      setStatus('');
+      try {
+        setStatus(await work());
+      } catch (cause) {
+        setStatus(cause instanceof Error ? cause.message : '宿主没有应答，这一步没做完。');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy],
+  );
+
+  const search = () =>
+    void run(async () => {
+      const text = query.trim();
+      if (text.length === 0) return '先输入点什么：城市、区县、街道，或者「120.15,30.27」这样的经纬度。';
+      const result = await bridge.request('map.search', { query: text });
+      setHits(result.hits);
+      setChosen(result.hits[0] ?? null);
+      setBuilt(null);
+      return result.note ? `${result.message} ${result.note}` : result.message;
+    });
+
+  const build = () =>
+    void run(async () => {
+      if (!chosen) return '先在结果里点一处。';
+      const result = await bridge.request('map.build', { ...chosen, radius, useBox: chosen.hasBox });
+      setBuilt(result);
+      return result.warning ? `${result.message}\n${result.warning}` : '预览好了：确认数量与范围再导入，导入这一步不会再联网。';
+    });
+
+  const adopt = () =>
+    void run(async () => {
+      if (!chosen) return '先在结果里点一处。';
+      const result = await bridge.request('map.adopt', { ...chosen, radius, useBox: chosen.hasBox });
+      setBuilt(null);
+      return result.message;
+    });
+
+  const fillBackground = () =>
+    void run(async () => {
+      const result = await bridge.request('map.background.fill', { limit: batchCount(batch) });
+      return result.message;
+    });
+
+  const importJson = () =>
+    void run(async () => {
+      const result = await bridge.request('map.importJson', {});
+      return result.message;
+    });
+
+  const exportJson = () =>
+    void run(async () => {
+      const result = await bridge.request('map.exportJson', {});
+      return result.message;
+    });
 
   return (
     <PageShell>
       <PageHeader title="创建地图" subtitle="输入城市、区县、街道，或者直接填经纬度（例：120.15,30.27）。" onBack={back} />
 
       <div className="screen" style={{ maxWidth: 920, gap: 'var(--w-space-4)' }}>
-        {/* ① 找地方 */}
         <Section>① 找地方</Section>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)' }}>
           <div style={{ display: 'flex', gap: 'var(--w-space-2)', alignItems: 'center' }}>
@@ -66,14 +132,66 @@ export function MapCreate({ back }: ScreenProps) {
               fontSize="var(--w-size-small)"
               style={{ flex: 1 }}
             />
-            <Inert>
-              <GlassButton size="md">检索</GlassButton>
-            </Inert>
+            <GlassButton size="md" onClick={search}>
+              {busy ? '正在找…' : '检索'}
+            </GlassButton>
           </div>
-          <Cap>还没填高德 Key，检索退回开放街道图 —— 国内的中文店名与小路会少一些。填上 Key 自动改用高德。</Cap>
+          {hits.length > 0 ? (
+            <Glass as="section" tone="card" radius={12} style={{ padding: 0 }}>
+              {hits.map((hit, index) => {
+                const active = chosen?.placeId === hit.placeId && chosen?.name === hit.name;
+                return (
+                  <button
+                    key={`${hit.source}-${hit.placeId}-${index}`}
+                    type="button"
+                    onClick={() => {
+                      setChosen(hit);
+                      setBuilt(null);
+                    }}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      border: 0,
+                      background: active ? 'var(--w-surface-tint)' : 'transparent',
+                      padding: '10px 14px',
+                      font: 'inherit',
+                      cursor: 'pointer',
+                      borderBottom: index === hits.length - 1 ? 0 : '1px solid var(--w-hairline)',
+                    }}
+                  >
+                    <span style={{ display: 'block', fontSize: 'var(--w-size-body)', color: 'var(--w-ink-display)' }}>
+                      {hit.title}
+                    </span>
+                    <Cap>{`${hit.subtitle || hit.adminPath} · ${hit.sourceLabel}`}</Cap>
+                  </button>
+                );
+              })}
+            </Glass>
+          ) : null}
+          <Cap>没填高德 Key 时检索退回开放街道图 —— 国内的中文店名与小路会少一些。填上 Key 自动改用高德。</Cap>
+          <div style={{ display: 'flex', gap: 'var(--w-space-2)', alignItems: 'center' }}>
+            <InlineField
+              value={amapKey}
+              onChange={setAmapKey}
+              placeholder="高德 Key（可留空）"
+              fontSize="var(--w-size-small)"
+              style={{ flex: 1 }}
+            />
+            <GlassButton
+              size="sm"
+              onClick={() =>
+                void run(async () => {
+                  const result = await bridge.request('map.amapKey.set', { key: amapKey.trim() });
+                  return result.message;
+                })
+              }
+            >
+              存 Key
+            </GlassButton>
+          </div>
         </div>
 
-        {/* ② 取多大一片 */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)' }}>
           <Section>② 取多大一片</Section>
           <ToolRow>
@@ -93,175 +211,73 @@ export function MapCreate({ back }: ScreenProps) {
             <div style={{ flex: 1 }}>
               <GlassSlider
                 label="半径"
-                value={(radius - 100) / 2900}
-                onChange={(next) => setRadius(Math.round((100 + next * 2900) / 10) * 10)}
                 width={220}
-                format={(value) => `${Math.round(100 + value * 2900)} 米`}
+                value={radius / 2500}
+                onChange={(next) => setRadius(Math.max(50, Math.round((next * 2500) / 50) * 50))}
+                format={() => ''}
               />
             </div>
-            <Cap style={{ minWidth: 56, textAlign: 'right' }}>{Math.round(radius)} 米</Cap>
+            <Cap>{`${radius} 米`}</Cap>
           </div>
           <Cap>{radiusLabel(radius)}</Cap>
-          <Cap>一次最多 6×6 公里，道路 1200 段 / 建筑 600 栋 / 带名字的店铺 300 家封顶：塞得太满，安卓端的画布与寻路会先撑不住，超了会砍并说明。</Cap>
         </div>
 
-        {/* ③ 预览与导入 */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)' }}>
           <Section>③ 预览与导入</Section>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--w-space-2)' }}>
-            <Inert>
-              <GlassButton size="md">预览：先数一数</GlassButton>
-            </Inert>
-            <Cap>预览不写进存档，只算一次给你看拿到多少东西</Cap>
-            <span style={{ flex: 1 }} />
-            <Inert>
-              <GlassButton size="md">导入到游戏</GlassButton>
-            </Inert>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <GlassButton size="md" onClick={build}>
+              {busy ? '正在数…' : '数一下这一片'}
+            </GlassButton>
+            <GlassButton size="md" onClick={adopt}>
+              导入到游戏
+            </GlassButton>
           </div>
-        </div>
-
-        {/* ④ 背景 */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)' }}>
-          <Section>④ 背景：形状之外的那一层</Section>
-          <Cap tone="body">手上还没有地图：先检索一片真实城市导进来，背景才有着落。</Cap>
-          <Cap>
-            真实城市导进来只有建筑轮廓、道路命名与店名，画面是空的：自己拍的照片回到地图页右键场景 →「背景图（电脑导入）」挂上，这里只负责让 AI 补。
-          </Cap>
-          <ToolRow>
-            <Select value={batch} options={BATCHES} onChange={setBatch} label="一次几张" />
-            <Inert>
-              <GlassButton size="sm">让 AI 补背景</GlassButton>
-            </Inert>
-            <span style={{ flex: 1 }} />
-            <Inert>
-              <GlassButton size="sm">生成大地图底图</GlassButton>
-            </Inert>
-          </ToolRow>
-          <Cap>
-            出图走「设置 → AI → 画面生成」那一套；这里只放 AI 现生成的图与你自己导入的文件，不用任何游戏自带或受版权保护的素材。
-          </Cap>
-
-          <Glass tone="card" radius={12}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)', padding: 'var(--w-space-2)' }}>
-              <span style={{ fontSize: 'var(--w-size-body)', color: 'var(--w-ink-body)' }}>谷歌地图地点照片</span>
-              <Cap>
-                还没填 Key：高德没有地点照片接口，谷歌 Places 有 —— 填一个启用了 Places API 的 Google Maps API Key 才能取照片（想让没照片的地点退到街景，还要启用 Street View Static API）。
-              </Cap>
-              <div style={{ display: 'flex', gap: 'var(--w-space-2)' }}>
-                <InlineField
-                  value={googleKey}
-                  onChange={setGoogleKey}
-                  placeholder="Google Maps API Key（需启用 Places API）"
-                  style={{ flex: 1 }}
-                />
-                <Inert>
-                  <GlassButton size="sm">存 Key</GlassButton>
-                </Inert>
-              </div>
-              <ToolRow>
-                <Select value={batch} options={BATCHES} onChange={setBatch} label="一次几张" />
-                <Inert>
-                  <GlassButton size="sm">从谷歌地图取照片</GlassButton>
-                </Inert>
-              </ToolRow>
-              <Cap>
-                高德没有地点照片接口，谷歌 Places 有：按店名 / 门牌搜到地点后取它的照片，没有照片的地点回退街景（街景还要另启用 Street View Static API）。下载的照片只落在本机地图目录。
-              </Cap>
-            </div>
-          </Glass>
-        </div>
-
-        {/* ⑤ 地图天气 */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)' }}>
-          <Section>⑤ 地图天气：这张图按哪儿算</Section>
-          <Cap>导入的真实城市地图默认按抓取位置的当地天气算；也可以改成跟随用户设置里的城市，或者自己填一个地点。</Cap>
-          <Glass tone="card" radius={12}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)', padding: 'var(--w-space-2)' }}>
-              <FormRow
-                title="天气按哪儿算"
-                right={<Select value={weather} options={WEATHER_CHOICES} onChange={setWeather} label="天气按哪儿算" />}
-              />
-              <Cap>这张图：手工绘制 / 自己导入 · 没有城市名 · 没有坐标</Cap>
-              <Cap>当前：跟随用户天气（设置 → 天气与生活 里选的城市）。</Cap>
-            </div>
-          </Glass>
-          {weather === 'custom' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)' }}>
-              <Cap>自定义地点</Cap>
-              <div style={{ display: 'flex', gap: 'var(--w-space-2)' }}>
-                <InlineField value={city} onChange={setCity} placeholder="城市名，例如：杭州市" style={{ flex: 1 }} />
-                <Inert>
-                  <GlassButton size="sm">保存地点</GlassButton>
-                </Inert>
-              </div>
-              <Cap>填城市名就够：第一次查天气时会自动地理编码出坐标。</Cap>
-            </div>
+          {built ? (
+            <Glass as="section" tone="card" radius={12} style={{ padding: '10px 14px' }}>
+              <span style={{ display: 'block', fontSize: 'var(--w-size-body)', color: 'var(--w-ink-body)' }}>{built.message}</span>
+              <Cap>{`${built.scaleText} · 覆盖 ${built.extent} · ${built.sceneCount} 个场景`}</Cap>
+              {built.warning ? <Cap style={{ color: 'var(--w-signal)' }}>{built.warning}</Cap> : null}
+            </Glass>
           ) : null}
-          <Cap>主界面顶部的天气、场景的天气门控读的都是这一份；地图一换（重新导入），这里会跟着新图重读。</Cap>
+          <Cap>导入之后走路、天气、距离都按这张新图算；原地图会被覆盖。</Cap>
         </div>
 
-        {/* ⑥ 自己的文件 / 高德 Key / 判灯 */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)' }}>
-          <Section>⑥ 自己的文件 / 高德 Key / 判灯</Section>
-          <FormRow
-            title="导入我自己准备好的地图"
-            desc="一份地图 JSON：只有形状与路名，背景同样要实地取材或让 AI 补。"
-            right={
-              <Inert>
-                <GlassButton size="sm">选文件</GlassButton>
-              </Inert>
-            }
-          />
-          <div className="k-sep" role="presentation" />
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)' }}>
-            <span style={{ fontSize: 'var(--w-size-body)', color: 'var(--w-ink-body)' }}>高德 Key（选填）</span>
-            <Cap>没填 Key 也能用：检索退回开放街道图，只是国内的中文店名与小马路会少一些。</Cap>
-            <div style={{ display: 'flex', gap: 'var(--w-space-2)' }}>
-              <InlineField value={amapKey} onChange={setAmapKey} placeholder="高德 Web 服务的 key" style={{ flex: 1 }} />
-              <Inert>
-                <GlassButton size="sm">存 Key</GlassButton>
-              </Inert>
-            </div>
-          </div>
-          <div className="k-sep" role="presentation" />
-          <FormRow
-            title="红绿灯看高德路况"
-            desc="关着（默认）：灯色只按每盏灯自己的周期走，不联网。流程图里判「绿灯能不能走」用的就是它。"
-            right={
-              <button
-                type="button"
-                role="switch"
-                aria-checked={signalAmap}
-                aria-label="红绿灯看高德路况"
-                onClick={() => setSignalAmap(!signalAmap)}
-                style={{
-                  width: 46,
-                  height: 27,
-                  borderRadius: 99,
-                  border: '1px solid var(--w-signal-edge)',
-                  background: signalAmap ? 'var(--w-signal)' : 'var(--w-surface-tint)',
-                  cursor: 'pointer',
-                  position: 'relative',
-                  padding: 0,
-                }}
+          <Section>④ 背景</Section>
+          <Cap>导入的地图只有形状与路名，画面得靠取景或 AI 补。这里按批给还缺背景的场景出图。</Cap>
+          <ToolRow>
+            {BATCHES.map((item) => (
+              <Well
+                key={item.value}
+                active={batch === item.value}
+                onClick={() => setBatch(item.value)}
+                style={{ padding: '6px 12px', borderRadius: 99 }}
               >
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: 3,
-                    left: signalAmap ? 22 : 3,
-                    width: 19,
-                    height: 19,
-                    borderRadius: 99,
-                    background: 'var(--w-bg)',
-                  }}
-                />
-              </button>
-            }
-          />
+                {item.label}
+              </Well>
+            ))}
+          </ToolRow>
+          <div>
+            <GlassButton size="md" onClick={fillBackground}>
+              {busy ? '正在出图…' : '补一批背景'}
+            </GlassButton>
+          </div>
         </div>
 
-        <Cap>导入的地图会整张换掉手上这一张；想回去接着改，回地图页即可。</Cap>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)' }}>
+          <Section>⑤ 自己的文件</Section>
+          <Cap>导入一份地图 JSON（只有形状与路名），或者把现在这张导出去留着。</Cap>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <GlassButton size="md" onClick={importJson}>
+              导入地图 JSON
+            </GlassButton>
+            <GlassButton size="md" onClick={exportJson}>
+              导出当前地图
+            </GlassButton>
+          </div>
+        </div>
+
+        {status ? <Cap style={{ color: 'var(--w-signal)', whiteSpace: 'pre-wrap' }}>{status}</Cap> : null}
       </div>
     </PageShell>
   );

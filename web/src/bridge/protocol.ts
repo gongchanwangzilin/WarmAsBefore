@@ -178,6 +178,59 @@ export type SubProfileView =
       history: { at: string; reason: string; tone: string; notes: string[] }[];
     };
 
+/** 地图检索的一条结果（前端把它原样送回 map.build / map.adopt，宿主不存悬空状态）。 */
+export type MapHitRow = {
+  name: string;
+  adminPath: string;
+  kind: string;
+  placeId: string;
+  latitude: number;
+  longitude: number;
+  source: string;
+  sourceLabel: string;
+  south: number;
+  west: number;
+  north: number;
+  east: number;
+  hasBox: boolean;
+  title: string;
+  subtitle: string;
+  boxWidthMeters: number;
+  boxHeightMeters: number;
+};
+
+export type MapBuildView = {
+  roads: number;
+  buildings: number;
+  namedPlaces: number;
+  junctions: number;
+  regions: number;
+  extent: string;
+  warning: string;
+  truncated: boolean;
+  scaleText: string;
+  sceneCount: number;
+  message: string;
+};
+
+/** 一个形象包（部件/服装/配色/动作的计数）。 */
+export type FigurePackRow = {
+  id: string;
+  name: string;
+  parts: number;
+  outfits: number;
+  schemes: number;
+  motions: number;
+};
+
+export type FigureCharacterRow = { id: string; name: string; figurePackId: string };
+
+export type FigureListView = {
+  packs: FigurePackRow[];
+  characters: FigureCharacterRow[];
+  hasVideoFrames: boolean;
+};
+
 /** 一档用量：调用次数、四类 token、花费与平均每百万 token 的价。 */
 export type UsageSpanRow = {
   calls: number;
@@ -793,6 +846,45 @@ export type Requests = {
         missing: string[];
       }[];
     };
+  };
+  /** 地图生成器：检索一片地方、数它的道路与建筑、落地成这一局的地图、JSON 导入导出、补背景。 */
+  'map.search': { params: { query: string }; result: { query: string; hits: MapHitRow[]; note: string; message: string } };
+  'map.amapKey.set': { params: { key: string }; result: { ok: boolean; hasKey: boolean; message: string } };
+  'map.build': { params: MapHitRow & { radius?: number; useBox?: boolean }; result: MapBuildView };
+  'map.adopt': {
+    params: MapHitRow & { radius?: number; useBox?: boolean };
+    result: { ok: boolean; message: string; sceneCount: number };
+  };
+  'map.importJson': { params: Record<string, never>; result: { ok: boolean; cancelled: boolean; message: string } };
+  'map.exportJson': { params: Record<string, never>; result: { ok: boolean; cancelled: boolean; message: string } };
+  'map.background.fill': {
+    params: { limit?: number };
+    result: { done: number; failed: number; total: number; message: string };
+  };
+  /** 形象包：列表、渲染预览、导入 zip、删除、绑定/解绑、导入动作、AI 生成部件。 */
+  'figures.list': { params: Record<string, never>; result: FigureListView };
+  'figures.preview': {
+    params: { packId: string; outfitId?: string; schemeId?: string; emotion?: string; motionId?: string; frame?: number };
+    result: { packId: string; url: string };
+  };
+  'figures.import': {
+    params: { overwrite?: boolean };
+    result: { canceled: boolean; needsOverwrite: boolean; id: string; message: string };
+  };
+  'figures.delete': { params: { packId: string }; result: { ok: boolean; packId: string } };
+  'figures.bind': { params: { charId: string; packId: string }; result: { ok: boolean; charId: string; packId: string } };
+  'figures.unbind': { params: { charId: string }; result: { ok: boolean; charId: string } };
+  'figures.motion.importFrames': {
+    params: { packId: string; motionId?: string; fps?: number; loop?: boolean };
+    result: { canceled: boolean; message: string; frames: number };
+  };
+  'figures.motion.importVideo': {
+    params: { packId: string; motionId?: string; fps?: number; loop?: boolean };
+    result: { canceled: boolean; message: string; frames: number };
+  };
+  'figures.generate': {
+    params: { packId: string; prompt: string; name?: string; rows?: number; columns?: number; slot?: string };
+    result: { ok: boolean; packId: string; message: string; files: number };
   };
   /** 平行宇宙：把一本书读成一个世界（慢，要按长超时发），以及删掉一份。 */
   'novels.import': {
