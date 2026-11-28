@@ -147,6 +147,46 @@ export type SettingsValues = {
   integrations: { qq: boolean; wechat: boolean; mcp: boolean };
   life: { notifications: boolean; weatherCity: string; customWeatherSource: boolean };
   data: { skillsInstalled: boolean };
+  /**
+   * 桌宠设置（UserSettings 的 Pet* 字段）。设置页每一行都写在这里，
+   * 宿主收到 settings.patch 后 Apply + Persist，桌宠那边下一次读设置就是新值。
+   */
+  pet: {
+    scale: number;
+    fontSize: number;
+    glow: number;
+    fps: number;
+    fpsLock: boolean;
+    bubbleSpeed: number;
+    statusBubble: boolean;
+    inputBubble: boolean;
+    typingSound: boolean;
+    /** 悬停按钮的 id 顺序（talk/think/pet/purr/walk/sleep/settings/home，最多 6 个）。 */
+    hoverButtons: string[];
+    /** 绑定的角色 id；空 = 跟随当前存档主角。 */
+    characterId: string;
+    doubleClick: string;
+    /** off = 站着不动；roam = 在屏幕底沿来回走。 */
+    walking: string;
+    sfx: { tap: number; typing: number; purr: number; speak: number };
+    purrSeconds: number;
+    rememberPosition: boolean;
+    /** 记下的锚点（虚拟桌面物理像素）；null = 从没记过。 */
+    anchorX: number | null;
+    anchorY: number | null;
+    hideOnFullscreen: boolean;
+    crossScreen: boolean;
+    idleMinutes: number;
+    thinkMode: string;
+    thinkInterval: number;
+    speakReplies: boolean;
+    voice: string;
+    pitch: number;
+    rate: number;
+    respond: string;
+    selfConfig: boolean;
+    language: string;
+  };
 };
 
 /** settings.set 的载荷按 key 收窄，写错类型在编译期就报。 */
@@ -602,6 +642,14 @@ export type Requests = {
   'cloud.sync': { params: Record<string, never>; result: { ok: boolean; message: string } };
   /** 试听桌宠音效：tap / typing / purr（走桌宠自己的播放通道）。 */
   'pet.sfx': { params: { category: 'tap' | 'typing' | 'purr' }; result: { played: boolean; category: string } };
+  /**
+   * 桌宠位置锚点：get 只读，capture 把角色当前在桌面上的位置记下来（角色没贴桌面时 ok=false），
+   * clear 抹掉记过的锚点。坐标是虚拟桌面物理像素，可负。
+   */
+  'pet.anchor': {
+    params: { action: 'get' | 'capture' | 'clear' };
+    result: { ok: boolean; x: number | null; y: number | null; remembered: boolean; message: string };
+  };
   /** 记忆：列全部 / 手动记一条 / 钉核心 / 链式回忆。 */
   /** 存档：分一档（原档不动）与导出一档（.wbsave 走系统保存对话框）。 */
   'save.branch': { params: { id: string; label?: string }; result: { ok: boolean; id: string; label: string; message: string } };

@@ -7,7 +7,6 @@ import { PageShell } from '../../components/PageShell';
 import { Card, PageHeader, Select, Sep } from '../../components/kit';
 import { useIsWide } from '../../lib/useIsWide';
 import type { ScreenProps } from '../types';
-import { Inert } from './parts';
 
 /**
  * 桌宠设置（Views/Games/PetSettingsPage.xaml）：左实时预览、右七段设置。
@@ -46,6 +45,21 @@ const IDLE = [0, 2, 5, 10, 15, 30, 60];
 const THINK_INTERVAL = [5, 10, 15, 30, 60];
 
 const options = (list: string[]) => list.map((label) => ({ value: label, label }));
+
+/** 页面上是中文标签，宿主里是枚举串：两边各留一张表，读回来和写回去都不会搞错。 */
+const WALKING_CODE: Record<string, string> = { 站着不动: 'off', 沿屏幕底沿散步: 'roam' };
+const DOUBLE_CLICK_CODE: Record<string, string> = { 回到主窗口: 'home', 说句话: 'talk', 什么都不做: 'none' };
+const THINK_CODE: Record<string, string> = { 不主动思考: 'off', 随机嘀咕: 'random', 定时嘀咕: 'timer' };
+const RESPOND_CODE: Record<string, string> = { 有话就说: 'always', 被点到才答: 'click', 少插话: 'quiet' };
+const LANGUAGE_CODE: Record<string, string> = { 跟随全局: '', 简体中文: 'zh-CN', 繁體中文: 'zh-TW', English: 'en-US', 日本語: 'ja-JP' };
+
+/** 反查：宿主给的枚举串换回页面标签，认不出就退回列表第一项。 */
+function fromCode(map: Record<string, string>, code: string, fallback: string): string {
+  const hit = Object.entries(map).find(([, value]) => value === code);
+  return hit ? hit[0] : fallback;
+}
+const VOICE_CODE = (label: string) => (label === '跟随全局' ? '' : label);
+const VOICE_LABEL = (voice: string) => (voice.trim().length === 0 ? '跟随全局' : voice);
 
 const caption: CSSProperties = { margin: 0, fontSize: 'var(--w-size-caption)', color: 'var(--w-ink-muted)', lineHeight: 1.6 };
 const bodySm: CSSProperties = { margin: 0, fontSize: 'var(--w-size-small)', color: 'var(--w-ink-body)', lineHeight: 1.5 };
@@ -218,6 +232,122 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
   const [typed, setTyped] = useState('');
   const [replay, setReplay] = useState(0);
   const holdRef = useRef(0);
+  /** 写不进去的那一项的原话；空串表示这一轮都写成功了。 */
+  const [writeNote, setWriteNote] = useState('');
+  const [people, setPeople] = useState<{ id: string; name: string; nickname: string }[]>([]);
+  const [anchor, setAnchor] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
+  const [anchorNote, setAnchorNote] = useState('');
+
+  // 一条通道写回宿主：白名单路径 + 值，宿主 Apply + Persist，桌宠下一次读设置就生效。
+  const put = (patch: Record<string, string | number | boolean>) => {
+    setWriteNote('');
+    void bridge
+      .request('settings.patch', { patch })
+      .catch((cause: unknown) =>
+        setWriteNote(`这一项没写进去：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`),
+      );
+  };
+
+  const onScale = (value: number) => { setScale(value); put({ 'pet.scale': value }); };
+  const onFontSize = (value: number) => { setFontSize(value); put({ 'pet.fontSize': value }); };
+  const onGlow = (value: number) => { setGlow(value); put({ 'pet.glow': value }); };
+  const onFps = (value: number) => { setFps(value); put({ 'pet.fps': value }); };
+  const onFpsLock = (value: boolean) => { setFpsLock(value); put({ 'pet.fpsLock': value }); };
+  const onBubbleSpeed = (value: number) => { setBubbleSpeed(value); put({ 'pet.bubbleSpeed': value }); };
+  const onStatusBubble = (value: boolean) => { setStatusBubble(value); put({ 'pet.statusBubble': value }); };
+  const onInputBubble = (value: boolean) => { setInputBubble(value); put({ 'pet.inputBubble': value }); };
+  const onTypingSound = (value: boolean) => { setTypingSound(value); put({ 'pet.typingSound': value }); };
+  const onWalking = (label: string) => { setWalking(label); put({ 'pet.walking': WALKING_CODE[label] ?? 'off' }); };
+  const onDoubleClick = (label: string) => { setDoubleClick(label); put({ 'pet.doubleClick': DOUBLE_CLICK_CODE[label] ?? 'home' }); };
+  const onThink = (label: string) => { setThink(label); put({ 'pet.thinkMode': THINK_CODE[label] ?? 'off' }); };
+  const onThinkInterval = (label: string) => { setThinkInterval(label); put({ 'pet.thinkInterval': Number(label) || 10 }); };
+  const onRespond = (label: string) => { setRespond(label); put({ 'pet.respond': RESPOND_CODE[label] ?? 'always' }); };
+  const onLanguage = (label: string) => { setLanguage(label); put({ 'pet.language': LANGUAGE_CODE[label] ?? '' }); };
+  const onIdle = (label: string) => { setIdle(label); put({ 'pet.idleMinutes': Number(label) || 0 }); };
+  const onTapLevel = (value: number) => { setTapLevel(value); put({ 'pet.sfx.tap': value }); };
+  const onTypingLevel = (value: number) => { setTypingLevel(value); put({ 'pet.sfx.typing': value }); };
+  const onPurr = (value: number) => { setPurr(value); put({ 'pet.purrSeconds': value }); };
+  const onRemember = (value: boolean) => { setRemember(value); put({ 'pet.rememberPosition': value }); };
+  const onHideFullscreen = (value: boolean) => { setHideFullscreen(value); put({ 'pet.hideOnFullscreen': value }); };
+  const onCrossScreen = (value: boolean) => { setCrossScreen(value); put({ 'pet.crossScreen': value }); };
+  const onSpeakReplies = (value: boolean) => { setSpeakReplies(value); put({ 'pet.speakReplies': value }); };
+  const onVoice = (label: string) => { setVoice(label); put({ 'pet.voice': VOICE_CODE(label) }); };
+  const onPitch = (value: number) => { setPitch(value); put({ 'pet.pitch': value }); };
+  const onRate = (value: number) => { setRate(value); put({ 'pet.rate': value }); };
+  const onSelfConfig = (value: boolean) => { setSelfConfig(value); put({ 'pet.selfConfig': value }); };
+  // 绑定角色：存 id。选「跟随存档主角」就是空串，换档时形象跟着档走。
+  const onBinding = (label: string) => {
+    setBinding(label);
+    const id = label === '跟随存档主角' ? '' : (people.find((p) => (p.nickname || p.name) === label)?.id ?? '');
+    put({ 'pet.characterId': id });
+  };
+  const commitHover = (list: { id: string; on: boolean }[]) => {
+    put({ 'pet.hoverButtons': list.filter((o) => o.on).map((o) => o.id).join(',') });
+  };
+
+  // 打开这一页先把宿主当前的值读回来：之前这里是照源码默认值画的，改了也存不下来。
+  useEffect(() => {
+    let alive = true;
+    let boundId = '';
+    void bridge
+      .request('settings.get', {})
+      .then(({ values }) => {
+        if (!alive || !values) return;
+        const pet = values.pet;
+        setScale(pet.scale);
+        setFontSize(pet.fontSize);
+        setGlow(pet.glow);
+        setFps(pet.fps);
+        setFpsLock(pet.fpsLock);
+        setBubbleSpeed(pet.bubbleSpeed);
+        setStatusBubble(pet.statusBubble);
+        setInputBubble(pet.inputBubble);
+        setTypingSound(pet.typingSound);
+        setHover(
+          [...pet.hoverButtons.map((id) => HOVER_CATALOG.find((o) => o.id === id)).filter((o): o is { id: string; name: string } => !!o), ...HOVER_CATALOG.filter((o) => !pet.hoverButtons.includes(o.id))].map(
+            (o) => ({ ...o, on: pet.hoverButtons.includes(o.id) }),
+          ),
+        );
+        setWalking(fromCode(WALKING_CODE, pet.walking, WALKING[0]));
+        setDoubleClick(fromCode(DOUBLE_CLICK_CODE, pet.doubleClick, DOUBLE_CLICK[0]));
+        setTapLevel(pet.sfx.tap);
+        setTypingLevel(pet.sfx.typing);
+        setPurr(pet.purrSeconds);
+        setRemember(pet.rememberPosition);
+        setHideFullscreen(pet.hideOnFullscreen);
+        setCrossScreen(pet.crossScreen);
+        setLanguage(fromCode(LANGUAGE_CODE, pet.language, LANGUAGES[0]));
+        setIdle(String(pet.idleMinutes));
+        setThink(fromCode(THINK_CODE, pet.thinkMode, THINK[0]));
+        setThinkInterval(String(pet.thinkInterval));
+        setSpeakReplies(pet.speakReplies);
+        setVoice(VOICE_LABEL(pet.voice));
+        setPitch(pet.pitch);
+        setRate(pet.rate);
+        setRespond(fromCode(RESPOND_CODE, pet.respond, RESPOND[0]));
+        setSelfConfig(pet.selfConfig);
+        setAnchor({ x: pet.anchorX, y: pet.anchorY });
+        boundId = pet.characterId;
+      })
+      .catch((cause: unknown) =>
+        setWriteNote(`桌宠设置读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`),
+      );
+    void bridge
+      .request('characters.list', {})
+      .then(({ characters }) => {
+        if (!alive) return;
+        setPeople(characters.map((c) => ({ id: c.id, name: c.name, nickname: c.nickname })));
+        // 绑定角色存的是 id：按 id 找到人，下拉才停在对的那一项；没绑就是跟随存档主角。
+        const bound = characters.find((c) => c.id === boundId);
+        if (bound) setBinding(bound.nickname || bound.name);
+      })
+      .catch((cause: unknown) =>
+        setWriteNote(`角色名册读不出来，绑定角色只剩「跟随存档主角」：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`),
+      );
+    return () => {
+      alive = false;
+    };
+  }, [bridge]);
 
   const full = PREVIEW_LINES[lineIdx % PREVIEW_LINES.length];
   const typedInterval = clamp(60 / clamp(bubbleSpeed, 0.2, 6), 8, 320);
@@ -267,7 +397,9 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
     setHover((list) => {
       const next = list.map((o) => (o.id === id ? { ...o, on } : o));
       const ordered = next.filter((o) => o.on);
-      return [...ordered, ...next.filter((o) => !o.on)];
+      const all = [...ordered, ...next.filter((o) => !o.on)];
+      commitHover(all);
+      return all;
     });
   };
 
@@ -279,6 +411,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
       const next = [...list];
       const [item] = next.splice(from, 1);
       next.splice(to, 0, item);
+      commitHover(next);
       return next;
     });
   };
@@ -484,7 +617,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
 
       {tab === 0 ? (
         <Card>
-          <SliderRow title="体型" desc="站在桌面上的大小；也可以在角色上滚轮直接调" min={0.4} max={2.6} value={scale} onChange={setScale} readout={scaleText} />
+          <SliderRow title="体型" desc="站在桌面上的大小；也可以在角色上滚轮直接调" min={0.4} max={2.6} value={scale} onChange={onScale} readout={scaleText} />
           <Sep bleed />
           <SliderRow
             title="气泡字号"
@@ -492,19 +625,19 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
             min={10}
             max={22}
             value={fontSize}
-            onChange={setFontSize}
+            onChange={onFontSize}
             readout={fontText}
             step={1}
           />
           <Sep bleed />
-          <SliderRow title="外发光" desc="沿角色轮廓的一圈柔光；0 就是没有" min={0} max={1} value={glow} onChange={setGlow} readout="0–1" />
+          <SliderRow title="外发光" desc="沿角色轮廓的一圈柔光；0 就是没有" min={0} max={1} value={glow} onChange={onGlow} readout="0–1" />
           <Sep bleed />
           <ChoiceRow
             title="绑定角色"
             desc="默认跟随当前存档主角；换档时桌面上的她会跟着换，也可以钉住某一个角色"
             value={binding}
-            choices={options(['跟随存档主角'])}
-            onChange={setBinding}
+            choices={options(['跟随存档主角', ...people.map((p) => p.nickname || p.name)])}
+            onChange={onBinding}
             width={180}
             first
           />
@@ -520,23 +653,23 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
               min={10}
               max={60}
               value={fps}
-              onChange={setFps}
+              onChange={onFps}
               readout={fpsText}
               step={1}
             />
             <Sep bleed />
-            <SwitchRow title="帧率锁定" desc="开=严格按帧率抽帧（省电）；关=有余量就跑满到 60" checked={fpsLock} onChange={setFpsLock} />
+            <SwitchRow title="帧率锁定" desc="开=严格按帧率抽帧（省电）；关=有余量就跑满到 60" checked={fpsLock} onChange={onFpsLock} />
             <Sep bleed />
             <ChoiceRow
               title="走动"
               desc="开散步后她会沿屏幕底沿慢慢走动，碰到边缘自己回头"
               value={walking}
               choices={options(WALKING)}
-              onChange={setWalking}
+              onChange={onWalking}
               width={150}
             />
             <Sep bleed />
-            <ChoiceRow title="双击角色" desc="双击她一下要发生什么" value={doubleClick} choices={options(DOUBLE_CLICK)} onChange={setDoubleClick} width={150} />
+            <ChoiceRow title="双击角色" desc="双击她一下要发生什么" value={doubleClick} choices={options(DOUBLE_CLICK)} onChange={onDoubleClick} width={150} />
           </Card>
 
           <Card>
@@ -588,9 +721,9 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
 
       {tab === 2 ? (
         <Card>
-          <SwitchRow title="状态气泡" desc="头顶那一行小字：她现在在做什么。关掉就一个字都不写" checked={statusBubble} onChange={setStatusBubble} />
+          <SwitchRow title="状态气泡" desc="头顶那一行小字：她现在在做什么。关掉就一个字都不写" checked={statusBubble} onChange={onStatusBubble} />
           <Sep bleed />
-          <SwitchRow title="输入气泡" desc="头顶那条输入条。关了就只剩角色本人" checked={inputBubble} onChange={setInputBubble} />
+          <SwitchRow title="输入气泡" desc="头顶那条输入条。关了就只剩角色本人" checked={inputBubble} onChange={onInputBubble} />
           <Sep bleed />
           <SliderRow
             title="气泡浮现速度"
@@ -598,7 +731,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
             min={0.2}
             max={6}
             value={bubbleSpeed}
-            onChange={setBubbleSpeed}
+            onChange={onBubbleSpeed}
             readout={speedText}
           />
           <Sep bleed />
@@ -610,7 +743,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
             <GlassButton size="sm" onClick={() => void playSfx('typing')}>
               试听
             </GlassButton>
-            <GlassSwitch checked={typingSound} onChange={setTypingSound} label="打字音" />
+            <GlassSwitch checked={typingSound} onChange={onTypingSound} label="打字音" />
           </div>
         </Card>
       ) : null}
@@ -622,7 +755,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
               <span style={bodySm}>单击音效</span>
               <span style={caption}>点她一下、按悬停按钮时的那一声</span>
             </div>
-            <GlassSlider label="单击音效" width={150} value={tapLevel} onChange={setTapLevel} format={() => `${Math.round(tapLevel * 100)}%`} />
+            <GlassSlider label="单击音效" width={150} value={tapLevel} onChange={onTapLevel} format={() => `${Math.round(tapLevel * 100)}%`} />
             <span style={{ ...caption, textAlign: 'right' }}>{Math.round(tapLevel * 100)}%</span>
             <GlassButton size="sm" onClick={() => void playSfx('tap')}>
               试听
@@ -634,7 +767,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
               <span style={bodySm}>打字音</span>
               <span style={caption}>气泡逐字浮现时那串小键盘声；开关在「气泡」段里</span>
             </div>
-            <GlassSlider label="打字音音量" width={150} value={typingLevel} onChange={setTypingLevel} format={() => `${Math.round(typingLevel * 100)}%`} />
+            <GlassSlider label="打字音音量" width={150} value={typingLevel} onChange={onTypingLevel} format={() => `${Math.round(typingLevel * 100)}%`} />
             <span style={{ ...caption, textAlign: 'right' }}>{Math.round(typingLevel * 100)}%</span>
             <GlassButton size="sm" onClick={() => void playSfx('typing')}>
               试听
@@ -647,7 +780,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
             min={2}
             max={20}
             value={purr}
-            onChange={setPurr}
+            onChange={onPurr}
             readout={purrText}
             step={1}
           />
@@ -660,7 +793,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
             title="回复读出声"
             desc="她答完一句，用 TTS 念出来；引擎与开关在设置 › 声音里"
             checked={speakReplies}
-            onChange={setSpeakReplies}
+            onChange={onSpeakReplies}
           />
           <Sep bleed />
           <ChoiceRow
@@ -668,20 +801,20 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
             desc="跟随全局=用设置里的音色；API 模式认 alloy / nova 这些，本地引擎认系统声音名"
             value={voice}
             choices={options(VOICES)}
-            onChange={setVoice}
+            onChange={onVoice}
             width={180}
           />
           <Sep bleed />
-          <SliderRow title="音高" desc="×1 是原声；调小更低沉，调大更软" min={0.5} max={2} value={pitch} onChange={setPitch} readout={`×${pitch.toFixed(2)}`} />
+          <SliderRow title="音高" desc="×1 是原声；调小更低沉，调大更软" min={0.5} max={2} value={pitch} onChange={onPitch} readout={`×${pitch.toFixed(2)}`} />
           <Sep bleed />
-          <SliderRow title="语速" desc="与全局语速相乘，不是替换" min={0.5} max={2} value={rate} onChange={setRate} readout={`×${rate.toFixed(2)}`} />
+          <SliderRow title="语速" desc="与全局语速相乘，不是替换" min={0.5} max={2} value={rate} onChange={onRate} readout={`×${rate.toFixed(2)}`} />
           <Sep bleed />
           <ChoiceRow
             title="回应模式"
             desc="有话就说=按「主动思考」自己开口；被点到才答=只在你点她时回应；少插话=主动开口减到偶发"
             value={respond}
             choices={options(RESPOND)}
-            onChange={setRespond}
+            onChange={onRespond}
             width={150}
           />
         </Card>
@@ -693,34 +826,67 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
             title="记住位置"
             desc="拖到哪儿下次还在哪儿；关了则每次回到工作区右下角"
             checked={remember}
-            onChange={setRemember}
+            onChange={onRemember}
           />
           <Sep bleed />
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto auto', gap: 'var(--w-space-2)', alignItems: 'center', padding: '10px 0' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
               <span style={bodySm}>当前锚点</span>
-              <span style={rowDesc}>还没记过位置——拖到喜欢的地方再点「记住当前位置」。</span>
+              <span style={rowDesc}>
+                {anchor.x === null || anchor.y === null
+                  ? '还没记过位置——拖到喜欢的地方再点「记住当前位置」。'
+                  : `记在 ${anchor.x}, ${anchor.y}（虚拟桌面像素）。`}
+              </span>
+              {anchorNote ? <span style={{ ...rowDesc, color: 'var(--w-signal)' }}>{anchorNote}</span> : null}
             </div>
-            <Inert>
-              <GlassButton size="sm">记住当前位置</GlassButton>
-            </Inert>
-            <Inert>
-              <GlassButton size="sm">清除</GlassButton>
-            </Inert>
+            <GlassButton
+              size="sm"
+              onClick={() => {
+                setAnchorNote('');
+                void bridge
+                  .request('pet.anchor', { action: 'capture' })
+                  .then((result) => {
+                    setAnchor({ x: result.x, y: result.y });
+                    if (!result.ok) setAnchorNote(result.message || '桌宠现在没贴在桌面上，记不下位置。');
+                  })
+                  .catch((cause: unknown) =>
+                    setAnchorNote(`记不下位置：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`),
+                  );
+              }}
+            >
+              记住当前位置
+            </GlassButton>
+            <GlassButton
+              size="sm"
+              onClick={() => {
+                setAnchorNote('');
+                void bridge
+                  .request('pet.anchor', { action: 'clear' })
+                  .then((result) => {
+                    setAnchor({ x: result.x, y: result.y });
+                    setAnchorNote(result.message);
+                  })
+                  .catch((cause: unknown) =>
+                    setAnchorNote(`清不掉：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`),
+                  );
+              }}
+            >
+              清除
+            </GlassButton>
           </div>
           <Sep bleed />
           <SwitchRow
             title="全屏时收起"
             desc="前台进入全屏（放映/游戏）时把她一起收走，退出全屏再回来"
             checked={hideFullscreen}
-            onChange={setHideFullscreen}
+            onChange={onHideFullscreen}
           />
           <Sep bleed />
           <SwitchRow
             title="小窗跨屏跟随"
             desc="多显示器：开=头顶小窗可以跟角色跨到副屏；关=只在本屏工作区收边"
             checked={crossScreen}
-            onChange={setCrossScreen}
+            onChange={onCrossScreen}
           />
         </Card>
       ) : null}
@@ -732,7 +898,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
             desc="她头顶那行状态字用哪一种；空=跟随全局语言"
             value={language}
             choices={options(LANGUAGES)}
-            onChange={setLanguage}
+            onChange={onLanguage}
             width={150}
             first
           />
@@ -742,17 +908,17 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
             desc="闲置多少分钟后自动收纳成桌宠；关闭=不自动进"
             value={idle}
             choices={IDLE.map((n) => ({ value: String(n), label: String(n) }))}
-            onChange={setIdle}
+            onChange={onIdle}
             width={120}
           />
           <Sep bleed />
-          <ChoiceRow title="主动思考" desc="没人打扰时她自己嘀咕一句" value={think} choices={options(THINK)} onChange={setThink} width={150} />
+          <ChoiceRow title="主动思考" desc="没人打扰时她自己嘀咕一句" value={think} choices={options(THINK)} onChange={onThink} width={150} />
           <Sep bleed />
           <ChoiceRow
             title="思考间隔"
             value={thinkInterval}
             choices={THINK_INTERVAL.map((n) => ({ value: String(n), label: String(n) }))}
-            onChange={setThinkInterval}
+            onChange={onThinkInterval}
             width={120}
           />
           <Sep bleed />
@@ -760,7 +926,7 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
             title="让她自己调桌宠设置"
             desc="开=她可以在回复里带一句 pet 指令，直接改体型/发光/字号；默认关，免得她的改动悄悄盖掉你的偏好"
             checked={selfConfig}
-            onChange={setSelfConfig}
+            onChange={onSelfConfig}
           />
         </Card>
       ) : null}
@@ -781,6 +947,9 @@ export function Petsettings({ bridge, navigate, back }: ScreenProps) {
         }
       />
       <main className="screen">
+        {writeNote ? (
+          <p style={{ margin: 0, fontSize: 'var(--w-size-caption)', color: 'var(--w-signal)', lineHeight: 1.6 }}>{writeNote}</p>
+        ) : null}
         <div
           style={{
             display: 'grid',

@@ -366,6 +366,34 @@ const handlers = {
     editSettings(params);
     return { values: store.values };
   },
+  // 一次改多组：路径与真宿主的白名单同形（sound.bgm / pet.scale …），照路径落到假设置上。
+  'settings.patch': (params: Params<'settings.patch'>) => {
+    for (const [path, value] of Object.entries(params.patch)) {
+      const parts = path.split('.');
+      let node: Record<string, unknown> = store.values as unknown as Record<string, unknown>;
+      for (const key of parts.slice(0, -1)) {
+        const next = node[key];
+        if (!next || typeof next !== 'object') throw { code: 'E_BAD_PARAMS', message: 'unknown setting path: ' + path } satisfies ErrorBody;
+        node = next as Record<string, unknown>;
+      }
+      const leaf = parts[parts.length - 1];
+      if (!(leaf in node)) throw { code: 'E_BAD_PARAMS', message: 'unknown setting path: ' + path } satisfies ErrorBody;
+      node[leaf] = path === 'pet.hoverButtons' ? String(value).split(',').filter(Boolean) : value;
+    }
+    return { values: store.values };
+  },
+  'pet.anchor': (params: Params<'pet.anchor'>) => {
+    const pet = store.values.pet;
+    if (params.action === 'capture') {
+      throw { code: 'E_REJECTED', message: '浏览器里没有桌面，到应用里再点这一颗。' } satisfies ErrorBody;
+    }
+    if (params.action === 'clear') {
+      pet.anchorX = null;
+      pet.anchorY = null;
+      return { ok: true, x: null, y: null, remembered: pet.rememberPosition, message: '位置记的锚点已经清掉了。' };
+    }
+    return { ok: true, x: pet.anchorX, y: pet.anchorY, remembered: pet.rememberPosition, message: '' };
+  },
   'appearance.get': () => ({ appearance: mockFaults.empty ? null : store.appearance }),
   'appearance.set': (params: Params<'appearance.set'>) => {
     if (!Number.isFinite(params.appearance.alpha)) {

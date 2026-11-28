@@ -371,6 +371,7 @@ public sealed class WebBridge
         "figures.generate" => await FiguresGenerateAsync(p),
         "app.info" => AppInfoJson(),
         "pet.sfx" => PetSfx(p),
+        "pet.anchor" => await PetAnchorAsync(p),
         "shop.catalog" => await ShopCatalogAsync(),
         "shop.buy" => await ShopActionAsync(p, "buy"),
         "shop.gift" => await ShopActionAsync(p, "gift"),
@@ -559,6 +560,45 @@ public sealed class WebBridge
                 customWeatherSource = string.Equals(s.WeatherSource, "custom", StringComparison.OrdinalIgnoreCase),
             },
             data = new { skillsInstalled = Directory.Exists(Path.Combine(AppContext.BaseDirectory, "skills")) },
+            pet = new
+            {
+                scale = s.PetScale,
+                fontSize = s.PetFontSize,
+                glow = s.PetGlow,
+                fps = s.PetFps,
+                fpsLock = s.PetFpsLock,
+                bubbleSpeed = s.PetBubbleSpeed,
+                statusBubble = s.PetStatusBubble,
+                inputBubble = s.PetInputBubble,
+                typingSound = s.PetTypingSound,
+                hoverButtons = s.PetHoverButtons.ToList(),
+                characterId = s.PetCharacterId,
+                doubleClick = s.PetDoubleClick,
+                walking = s.PetWalking,
+                sfx = new
+                {
+                    tap = s.PetSfxLevels.TryGetValue("tap", out var tap) ? tap : 1.0,
+                    typing = s.PetSfxLevels.TryGetValue("typing", out var typing) ? typing : 1.0,
+                    purr = s.PetSfxLevels.TryGetValue("purr", out var purr) ? purr : 1.0,
+                    speak = s.PetSfxLevels.TryGetValue("speak", out var speak) ? speak : 1.0,
+                },
+                purrSeconds = s.PetPurrSeconds,
+                rememberPosition = s.PetRememberPosition,
+                anchorX = s.PetAnchorX,
+                anchorY = s.PetAnchorY,
+                hideOnFullscreen = s.PetHideOnFullscreen,
+                crossScreen = s.PetChromeCrossScreen,
+                idleMinutes = s.PetIdleMinutes,
+                thinkMode = s.PetThinkMode,
+                thinkInterval = s.PetThinkIntervalMinutes,
+                speakReplies = s.PetSpeakReplies,
+                voice = s.PetVoiceName,
+                pitch = s.PetVoicePitch,
+                rate = s.PetVoiceRate,
+                respond = s.PetRespondMode,
+                selfConfig = s.PetSelfConfig,
+                language = s.PetLanguage,
+            },
         };
     }
 
@@ -3023,6 +3063,54 @@ public sealed class WebBridge
         return new { ok = true, route = route.Select(n => n.Id).ToList(), seconds, message = _map.RouteTimeText(route) };
     }
 
+    /// <summary>pet.anchor 能用的悬停按钮 id（与 PetService.RunHoverAction 的分支同源）。</summary>
+    private static readonly HashSet<string> PetHoverIds = new(StringComparer.Ordinal)
+    {
+        "talk", "think", "pet", "purr", "walk", "sleep", "settings", "home",
+    };
+
+    /// <summary>
+    /// <c>pet.anchor</c>：{action: get|capture|clear}。
+    /// capture 要角色真的贴在桌面上才有坐标，贴不上就回 ok=false + 原话，让设置页照实说。
+    /// </summary>
+    private async Task<object?> PetAnchorAsync(JsonElement p)
+    {
+        var action = OptionalText(p, "action").Trim();
+        if (action.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "pet.anchor 需要 {action}：get / capture / clear。");
+
+        switch (action)
+        {
+            case "get":
+            {
+                var s = _settings.Current;
+                return new { ok = true, x = s.PetAnchorX, y = s.PetAnchorY, remembered = s.PetRememberPosition, message = "" };
+            }
+            case "capture":
+            {
+                var captured = PetService.CaptureAnchor();
+                var s = _settings.Current;
+                return new
+                {
+                    ok = captured,
+                    x = s.PetAnchorX,
+                    y = s.PetAnchorY,
+                    remembered = s.PetRememberPosition,
+                    message = captured ? "" : "桌宠现在没贴在桌面上：先到桌宠页把她放出来，再回来记位置。",
+                };
+            }
+            case "clear":
+            {
+                var s = _settings.Current;
+                _settings.Apply(s with { PetAnchorX = null, PetAnchorY = null });
+                await _settings.Persist();
+                Emit("settings.changed", new { values = SettingsValues() });
+                return new { ok = true, x = (int?)null, y = (int?)null, remembered = s.PetRememberPosition, message = "位置记的锚点已经清掉了。" };
+            }
+            default:
+                throw new WebBridgeException("E_BAD_PARAMS", "pet.anchor 只认 get / capture / clear：" + action);
+        }
+    }
+
     // ==================== 通用：打开链接 / 导入资料包 / 备份存档 ====================
 
     /// <summary><c>app.openUrl</c>：用系统浏览器打开一条 http(s) 链接（赞助页、主页这类外链）。</summary>
@@ -4628,6 +4716,54 @@ public sealed class WebBridge
                 case "appearance.liquid": s = s with { LiquidEnabled = Boolean(value, path) }; break;
                 case "appearance.glass": s = s with { GlassEnabled = Boolean(value, path) }; break;
                 case "appearance.frost": s = s with { FrostEnabled = Boolean(value, path) }; break;
+                case "pet.scale": s = s with { PetScale = Math.Clamp(Number(value, path), 0.4, 2.6) }; break;
+                case "pet.fontSize": s = s with { PetFontSize = Math.Clamp((int)Number(value, path), 10, 22) }; break;
+                case "pet.glow": s = s with { PetGlow = Math.Clamp(Number(value, path), 0, 1) }; break;
+                case "pet.fps": s = s with { PetFps = Math.Clamp((int)Number(value, path), 10, 60) }; break;
+                case "pet.fpsLock": s = s with { PetFpsLock = Boolean(value, path) }; break;
+                case "pet.bubbleSpeed": s = s with { PetBubbleSpeed = Math.Clamp(Number(value, path), 0.2, 6) }; break;
+                case "pet.statusBubble": s = s with { PetStatusBubble = Boolean(value, path) }; break;
+                case "pet.inputBubble": s = s with { PetInputBubble = Boolean(value, path) }; break;
+                case "pet.typingSound": s = s with { PetTypingSound = Boolean(value, path) }; break;
+                case "pet.hoverButtons":
+                {
+                    // 逗号分隔的 id 列表；认不出的 id 直接丢掉，最多 6 个（源码同位限制）。
+                    var wanted = Text(value, path)
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Where(id => PetHoverIds.Contains(id))
+                        .Distinct()
+                        .Take(6)
+                        .ToList();
+                    s = s with { PetHoverButtons = wanted };
+                    break;
+                }
+                case "pet.characterId": s = s with { PetCharacterId = Text(value, path).Trim() }; break;
+                case "pet.doubleClick": s = s with { PetDoubleClick = Text(value, path).Trim() }; break;
+                case "pet.walking": s = s with { PetWalking = Text(value, path).Trim() }; break;
+                case "pet.sfx.tap":
+                case "pet.sfx.typing":
+                case "pet.sfx.purr":
+                case "pet.sfx.speak":
+                {
+                    var level = Math.Clamp(Number(value, path), 0, 1);
+                    var levels = new Dictionary<string, double>(s.PetSfxLevels) { [path["pet.sfx.".Length..]] = level };
+                    s = s with { PetSfxLevels = levels };
+                    break;
+                }
+                case "pet.purrSeconds": s = s with { PetPurrSeconds = Math.Clamp((int)Number(value, path), 2, 20) }; break;
+                case "pet.rememberPosition": s = s with { PetRememberPosition = Boolean(value, path) }; break;
+                case "pet.hideOnFullscreen": s = s with { PetHideOnFullscreen = Boolean(value, path) }; break;
+                case "pet.crossScreen": s = s with { PetChromeCrossScreen = Boolean(value, path) }; break;
+                case "pet.idleMinutes": s = s with { PetIdleMinutes = Math.Clamp((int)Number(value, path), 0, 240) }; break;
+                case "pet.thinkMode": s = s with { PetThinkMode = Text(value, path).Trim() }; break;
+                case "pet.thinkInterval": s = s with { PetThinkIntervalMinutes = Math.Clamp((int)Number(value, path), 1, 240) }; break;
+                case "pet.speakReplies": s = s with { PetSpeakReplies = Boolean(value, path) }; break;
+                case "pet.voice": s = s with { PetVoiceName = Text(value, path).Trim() }; break;
+                case "pet.pitch": s = s with { PetVoicePitch = Math.Clamp(Number(value, path), 0.5, 2) }; break;
+                case "pet.rate": s = s with { PetVoiceRate = Math.Clamp(Number(value, path), 0.5, 2) }; break;
+                case "pet.respond": s = s with { PetRespondMode = Text(value, path).Trim() }; break;
+                case "pet.selfConfig": s = s with { PetSelfConfig = Boolean(value, path) }; break;
+                case "pet.language": s = s with { PetLanguage = Text(value, path).Trim() }; break;
                 case "language.locale":
                 {
                     var locale = Text(value, path);
