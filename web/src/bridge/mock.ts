@@ -302,7 +302,17 @@ const MOCK_SCENELIB = [
     note: '灯下补书',
     mapSceneRef: 'sc-study',
     aiRules: '深夜自动把灯光调暗。',
-    modes: [{ id: 'sm-night', name: '夜灯', lighting: 'dim', timeRanges: ['22:00-06:00'] }],
+    modes: [
+      {
+        id: 'sm-night',
+        name: '夜灯',
+        lighting: 'dim',
+        timeRanges: ['22:00-06:00'],
+        backgroundUrl: '',
+        bgm: '',
+        bgmName: '',
+      },
+    ],
   },
 ];
 
@@ -972,7 +982,7 @@ const handlers = {
       mapSceneName: row.mapSceneRef
         ? (MOCK_MAP.locations.flatMap((loc) => loc.scenes).find((sc) => sc.id === row.mapSceneRef)?.name ?? row.mapSceneRef)
         : '',
-      modes: row.modes.map((mode) => ({ ...mode })),
+      modes: row.modes.map((mode) => ({ ...mode, timeRanges: [...mode.timeRanges] })),
     })),
     scenes: MOCK_MAP.locations.flatMap((loc) => loc.scenes).map((sc) => ({ id: sc.id, name: sc.name })),
     activeEntryId: '',
@@ -999,7 +1009,7 @@ const handlers = {
     const row = MOCK_SCENELIB.find((entry) => entry.id === params.entryId);
     if (!row) throw { code: 'E_NOT_FOUND' as const, message: '场景库里没有这一条。' };
     const modeId = 'sm-' + Math.random().toString(36).slice(2, 8);
-    row.modes.push({ id: modeId, name: params.name, lighting: 'normal', timeRanges: [] });
+    row.modes.push({ id: modeId, name: params.name, lighting: 'normal', timeRanges: [], backgroundUrl: '', bgm: '', bgmName: '' });
     return { ok: true, entryId: row.id, modeId, name: params.name, message: `加了模式「${params.name}」。` };
   },
   'scenelib.mode.rename': (params: Params<'scenelib.mode.rename'>) => {
@@ -1024,12 +1034,21 @@ const handlers = {
     if (params.timeRanges !== undefined) {
       mode.timeRanges = params.timeRanges.split(',').map((s) => s.trim()).filter(Boolean);
     }
+    if (params.backgroundId !== undefined) mode.backgroundUrl = params.backgroundId ? `mock://background/${params.backgroundId}` : '';
+    if (params.bgmId !== undefined) {
+      const names: Record<string, string> = { mu1: '雨声', mu2: '旧钢琴' };
+      mode.bgm = params.bgmId;
+      mode.bgmName = params.bgmId ? (names[params.bgmId] ?? params.bgmId) : '';
+    }
     return {
       ok: true,
       entryId: row.id,
       modeId: mode.id,
       lighting: mode.lighting,
       timeRanges: mode.timeRanges,
+      backgroundUrl: mode.backgroundUrl,
+      bgm: mode.bgm,
+      bgmName: mode.bgmName,
       message: `「${mode.name}」：灯光 ${mode.lighting}，时间 ${mode.timeRanges.join('、') || '不限'}。`,
     };
   },

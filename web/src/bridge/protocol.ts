@@ -1212,7 +1212,17 @@ export type Requests = {
         mapSceneRef: string;
         mapSceneName: string;
         aiRules: string;
-        modes: { id: string; name: string; lighting: string; timeRanges: string[] }[];
+        modes: {
+          id: string;
+          name: string;
+          lighting: string;
+          timeRanges: string[];
+          /** 模式自己的背景（素材地址）；空 = 沿用条目背景 */
+          backgroundUrl: string;
+          /** 素材库里那首曲子的 id；空 = 不改音乐 */
+          bgm: string;
+          bgmName: string;
+        }[];
       }[];
       scenes: { id: string; name: string }[];
       activeEntryId: string;
@@ -1242,8 +1252,27 @@ export type Requests = {
   'scenelib.mode.remove': { params: { entryId: string; modeId: string }; result: { ok: boolean; entryId: string; modeId: string; message: string } };
   /** 模式的灯光与时间区间：lighting 认 dim/normal/bright，timeRanges 是逗号分隔的 HH:mm-HH:mm。 */
   'scenelib.mode.set': {
-    params: { entryId: string; modeId: string; lighting?: string; timeRanges?: string };
-    result: { ok: boolean; entryId: string; modeId: string; lighting: string; timeRanges: string[]; message: string };
+    params: {
+      entryId: string;
+      modeId: string;
+      lighting?: string;
+      timeRanges?: string;
+      /** 背景素材 id；空串 = 沿用条目背景 */
+      backgroundId?: string;
+      /** 音乐素材 id；空串 = 不改音乐 */
+      bgmId?: string;
+    };
+    result: {
+      ok: boolean;
+      entryId: string;
+      modeId: string;
+      lighting: string;
+      timeRanges: string[];
+      backgroundUrl: string;
+      bgm: string;
+      bgmName: string;
+      message: string;
+    };
   };
   /** 应用到画面：真的切换当前场景。 */
   'scenelib.apply': {

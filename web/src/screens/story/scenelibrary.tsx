@@ -5,7 +5,16 @@ import { SignalButton } from '../../components/SignalButton';
 import type { ScreenProps } from '../types';
 import { Actions, Note, Stack } from './parts';
 
-type ModeRow = { id: string; name: string; detail: string; lighting: string; timeRanges: string[] };
+type ModeRow = {
+  id: string;
+  name: string;
+  detail: string;
+  lighting: string;
+  timeRanges: string[];
+  backgroundUrl: string;
+  bgm: string;
+  bgmName: string;
+};
 type LibraryEntry = { id: string; name: string; mapSceneRef: string; mapSceneName: string; aiRules: string; modes: ModeRow[] };
 
 /**
@@ -21,6 +30,9 @@ export function Scenelibrary({ bridge, back }: ScreenProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedModeId, setSelectedModeId] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  /** 正在挑素材：background / bgm；null = 没在挑 */
+  const [pickingMaterial, setPickingMaterial] = useState<'background' | 'bgm' | null>(null);
+  const [materials, setMaterials] = useState<{ id: string; name: string }[]>([]);
   const [status, setStatus] = useState('');
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -42,7 +54,10 @@ export function Scenelibrary({ bridge, back }: ScreenProps) {
               name: mode.name,
               lighting: mode.lighting,
               timeRanges: mode.timeRanges,
-              detail: `灯光 ${mode.lighting}｜${mode.timeRanges.length > 0 ? mode.timeRanges.join('、') : '不限时间'}｜背景沿用条目｜不改音乐`,
+              backgroundUrl: mode.backgroundUrl,
+              bgm: mode.bgm,
+              bgmName: mode.bgmName,
+              detail: `灯光 ${mode.lighting}｜${mode.timeRanges.length > 0 ? mode.timeRanges.join('、') : '不限时间'}｜${mode.backgroundUrl ? '有自己的背景' : '背景沿用条目'}｜${mode.bgm ? `BGM ${mode.bgmName || mode.bgm}` : '不改音乐'}`,
             })),
           })),
         );
@@ -164,6 +179,43 @@ export function Scenelibrary({ bridge, back }: ScreenProps) {
     if (next === null) return;
     void run(async () => {
       const result = await bridge.request('scenelib.mode.set', { entryId: selected.id, modeId: selectedMode.id, timeRanges: next });
+      return result.message;
+    });
+  };
+
+  /** 挑素材：打开哪一栏就先读一次素材库（读不到就把原因上屏）。 */
+  const openMaterials = async (kind: 'background' | 'bgm') => {
+    if (!selectedMode) return;
+    if (pickingMaterial === kind) {
+      setPickingMaterial(null);
+      return;
+    }
+    setPickingMaterial(kind);
+    try {
+      const list = await bridge.request('materials.list', {});
+      setMaterials(
+        kind === 'background'
+          ? list.backgrounds.map((row) => ({ id: row.id, name: row.name }))
+          : list.music.map((row) => ({ id: row.id, name: row.name })),
+      );
+      if (materials.length === 0) setStatus('');
+    } catch (cause) {
+      setMaterials([]);
+      setStatus(`素材库读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+    }
+  };
+
+  /** 选定一张背景或一首曲子；空 id = 清除（沿用条目背景 / 不改音乐）。 */
+  const chooseMaterial = (id: string) => {
+    if (!selected || !selectedMode || !pickingMaterial) return;
+    const kind = pickingMaterial;
+    void run(async () => {
+      const result = await bridge.request('scenelib.mode.set', {
+        entryId: selected.id,
+        modeId: selectedMode.id,
+        ...(kind === 'background' ? { backgroundId: id } : { bgmId: id }),
+      });
+      setPickingMaterial(null);
       return result.message;
     });
   };
@@ -308,9 +360,31 @@ export function Scenelibrary({ bridge, back }: ScreenProps) {
                 <TextBtn onClick={() => renameMode()} disabled={!selectedMode}>
                   模式名
                 </TextBtn>
-                <TextBtn onClick={() => setStatus('模式背景还要素材库的选择器：这一版没接，改不了。')}>背景</TextBtn>
-                <TextBtn onClick={() => setStatus('模式 BGM 还要素材库的选择器：这一版没接，改不了。')}>BGM</TextBtn>
+                <TextBtn onClick={() => void openMaterials('background')} disabled={!selectedMode}>
+                  {pickingMaterial === 'background' ? '收起背景清单' : '背景'}
+                </TextBtn>
+                <TextBtn onClick={() => void openMaterials('bgm')} disabled={!selectedMode}>
+                  {pickingMaterial === 'bgm' ? '收起音乐清单' : 'BGM'}
+                </TextBtn>
               </Actions>
+              {pickingMaterial ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--w-space-2)' }}>
+                  <SignalButton onClick={() => chooseMaterial('')}>
+                    {pickingMaterial === 'background' ? '沿用条目背景' : '不改音乐'}
+                  </SignalButton>
+                  {materials.map((item) => (
+                    <TextBtn key={item.id} onClick={() => chooseMaterial(item.id)}>
+                      {item.name}
+                    </TextBtn>
+                  ))}
+                  {materials.length === 0 ? (
+                    <span style={{ fontSize: 'var(--w-size-caption)', color: 'var(--w-ink-muted)' }}>
+                      {pickingMaterial === 'background' ? '素材库里还没有背景：先去「素材库」导入。' : '素材库里还没有音乐：先去「素材库」导入。'}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+
               <Actions>
                 <TextBtn onClick={() => cycleLighting()} disabled={!selectedMode}>
                   {`灯光：${selectedMode?.lighting ?? '—'}`}
@@ -330,7 +404,7 @@ export function Scenelibrary({ bridge, back }: ScreenProps) {
           <span style={{ fontSize: 'var(--w-size-small)', color: 'var(--w-ink-body)' }}>{stateText}</span>
           <Note>
             「应用这一场景」会真的切换画面、灯光与音乐；条目与模式的增删改名、地图引用、变换规则都写回盘上。
-            模式的背景与 BGM 还要素材库的选择器，这一版没接。
+            模式的背景与 BGM 从素材库里挑，挑完也一并落盘。
           </Note>
         </Stack>
       </div>

@@ -3445,12 +3445,29 @@ public sealed class WebBridge
                     ? (_map.Map.AllScenes.FirstOrDefault(scene => scene.Id == reference)?.Name ?? reference)
                     : "",
                 aiRules = entry.AiRules,
-                modes = entry.Modes.Select(mode => new { id = mode.Id, name = mode.Name }).ToList(),
+                modes = entry.Modes.Select(mode => new
+                {
+                    id = mode.Id,
+                    name = mode.Name,
+                    lighting = mode.Lighting,
+                    timeRanges = mode.TimeRanges,
+                    backgroundUrl = string.IsNullOrWhiteSpace(mode.Background) ? "" : AssetUrl(mode.Background),
+                    bgm = mode.Bgm ?? "",
+                    bgmName = MaterialName(mode.Bgm),
+                }).ToList(),
             }).ToList(),
             scenes,
             activeEntryId = _scenes.Active?.Id ?? "",
             activeModeId = _scenes.ActiveMode?.Id ?? "",
         };
+    }
+
+    /// <summary>素材 id → 名字；素材不在（已删）时回空串，界面就写「未知素材」。</summary>
+    private string MaterialName(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return "";
+        var library = Materials;
+        return library?.MusicItems.FirstOrDefault(item => item.Id == id)?.Name ?? "";
     }
 
     /// <summary><c>scenelib.entry.add</c>：{name} 新建一条场景库条目并落盘。</summary>
@@ -3575,6 +3592,40 @@ public sealed class WebBridge
             mode.Lighting = lighting;
         }
 
+        if (p.TryGetProperty("backgroundId", out var bgRow) && bgRow.ValueKind == JsonValueKind.String)
+        {
+            var materialId = (bgRow.GetString() ?? "").Trim();
+            if (materialId.Length == 0)
+            {
+                mode.Background = "";
+            }
+            else
+            {
+                var library = Materials ?? throw new WebBridgeException("E_BACKEND", "素材库还没挂上来：先打开一次「素材库」页再试。");
+                await library.EnsureLoadedAsync();
+                var hit = library.BackgroundItems.FirstOrDefault(item => item.Id == materialId)
+                          ?? throw new WebBridgeException("E_NOT_FOUND", "素材库里没有这张背景（可能已经删了）：" + materialId);
+                mode.Background = library.ResolveAbs(hit.RelPath);
+            }
+        }
+
+        if (p.TryGetProperty("bgmId", out var bgmRow) && bgmRow.ValueKind == JsonValueKind.String)
+        {
+            var materialId = (bgmRow.GetString() ?? "").Trim();
+            if (materialId.Length == 0)
+            {
+                mode.Bgm = "";
+            }
+            else
+            {
+                var library = Materials ?? throw new WebBridgeException("E_BACKEND", "素材库还没挂上来：先打开一次「素材库」页再试。");
+                await library.EnsureLoadedAsync();
+                if (library.MusicItems.All(item => item.Id != materialId))
+                    throw new WebBridgeException("E_NOT_FOUND", "素材库里没有这首曲子（可能已经删了）：" + materialId);
+                mode.Bgm = materialId;
+            }
+        }
+
         if (p.TryGetProperty("timeRanges", out var rangeRow) && rangeRow.ValueKind == JsonValueKind.String)
         {
             var raw = rangeRow.GetString() ?? "";
@@ -3600,7 +3651,12 @@ public sealed class WebBridge
             modeId,
             lighting = mode.Lighting,
             timeRanges = mode.TimeRanges,
-            message = $"「{mode.Name}」：灯光 {mode.Lighting}，时间 {(mode.TimeRanges.Count > 0 ? string.Join("、", mode.TimeRanges) : "不限")}。",
+            backgroundUrl = string.IsNullOrWhiteSpace(mode.Background) ? "" : AssetUrl(mode.Background),
+            bgm = mode.Bgm ?? "",
+            bgmName = MaterialName(mode.Bgm),
+            message = $"「{mode.Name}」：灯光 {mode.Lighting}，时间 {(mode.TimeRanges.Count > 0 ? string.Join("、", mode.TimeRanges) : "不限")}"
+                      + (string.IsNullOrWhiteSpace(mode.Background) ? "，背景沿用条目" : "，背景已换")
+                      + (string.IsNullOrWhiteSpace(mode.Bgm) ? "，不改音乐。" : $"，BGM {MaterialName(mode.Bgm)}。"),
         };
     }
 
