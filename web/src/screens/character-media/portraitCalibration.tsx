@@ -17,7 +17,8 @@ const round = (value: number) => Math.round(value * 100) / 100;
 /**
  * 立绘标定（PortraitCalibrationPage.xaml，185 行）：预览框 + 三条读数 + 方向 / 大小 / 位置三张卡 + 规范化。
  * 换算照 PortraitCalibrationViewModel.Recalc 的那一套（同宽高、同落脚点），所以按钮按下时预览真的会动；
- * 素材与场景标定要后端（这里没有），素材尺寸显示「读取中…」、脚底线走默认落脚点。
+ * 素材与场景标定要后端（这里没有），所以素材尺寸与「保存 / 清除」都照实说没接上，
+ * 不摆一句永远转不完的「读取中…」；脚底线走默认落脚点。
  */
 export function PortraitCalibration({ back }: ScreenProps) {
   const [flipH, setFlipH] = useState(false);
@@ -131,7 +132,7 @@ export function PortraitCalibration({ back }: ScreenProps) {
 
         <Card tight>
           <div style={{ padding: '4px 0', fontSize: 'var(--w-size-small)', color: 'var(--w-ink-body)' }}>
-            素材尺寸：读取中…
+            素材尺寸：宿主还没有给（这一页还没接素材与标定接口）
           </div>
           <Sep bleed />
           <div style={{ padding: '4px 0', fontSize: 'var(--w-size-small)', color: 'var(--w-ink-body)' }}>{status}</div>
@@ -224,6 +225,7 @@ export function PortraitCalibration({ back }: ScreenProps) {
           </GhostSm>
           <PrimarySm disabled>保存</PrimarySm>
         </div>
+        <Cap>标定要存到角色身上才有用，而这条桥方法还没写：上面三个读数只是本地换算，刷新就没了。</Cap>
 
         <Card tight>
           <RowLine
