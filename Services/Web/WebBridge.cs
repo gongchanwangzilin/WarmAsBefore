@@ -37,6 +37,7 @@ public sealed class WebBridge
     private readonly SettingsManager _settings;
     private readonly SaveManager _saves;
     private readonly CharacterLibrary _characters;
+    private readonly ChatLogImportService _chatImport = null!;
     private readonly PageWindowService _windows;
     private readonly PluginHost _plugins;
     private readonly WorldTreeService _worlds;
@@ -113,7 +114,7 @@ public sealed class WebBridge
         PersonaMemoryService persona, BackgroundService background, SpeechService speech,
         Modules.Market.ShopService shop, Services.CloudSync.CloudSyncService cloud,
         Modules.DataPack.SmartImporter import, Services.MapService map,
-        HumanMemoryService human, RelationNetworkService net) : this()
+        HumanMemoryService human, RelationNetworkService net, ChatLogImportService chatImport) : this()
     {
         _settings = settings;
         _saves = saves;
@@ -138,6 +139,7 @@ public sealed class WebBridge
         _shop = shop;
         _cloud = cloud;
         _import = import;
+        _chatImport = chatImport;
         _map = map;
         _human = human;
         _net = net;
@@ -372,6 +374,7 @@ public sealed class WebBridge
         "app.info" => AppInfoJson(),
         "pet.sfx" => PetSfx(p),
         "pet.anchor" => await PetAnchorAsync(p),
+        "chatimport.preview" => await ChatImportPreviewAsync(p),
         "ai.provider.add" => await AiProviderAddAsync(p),
         "ai.provider.toggle" => await AiProviderToggleAsync(p),
         "ai.provider.remove" => await AiProviderRemoveAsync(p),
@@ -3116,6 +3119,99 @@ public sealed class WebBridge
     }
 
     /// <summary>
+    /// <c>chatimport.preview</c>：{charId, text?, pick?}。
+    /// pick=true 弹系统多选框读文件；text 是粘贴进来的那一大段；两者可以一起给。
+    /// 解析成「几段来源 + 几回合 + 初始好感信任 + 提醒」并把结果暂存，等 save.new 带 importChat 开局时才真写进档。
+    /// </summary>
+    private async Task<object?> ChatImportPreviewAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId").Trim();
+        if (charId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "chatimport.preview 需要 {charId}：这批记录属于哪一局。");
+
+        var data = (await _characters.ListAsync()).FirstOrDefault(c => c.Profile.Id == charId)
+                   ?? throw new WebBridgeException("E_REJECTED", "角色库里没有这个人：先选一个角色再导聊天记录。");
+        var name = data.Profile.Name;
+        var nickname = data.Profile.Nickname;
+
+        var inputs = new List<(string Name, string Text)>();
+        var picked = p.TryGetProperty("pick", out var pickFlag) && pickFlag.ValueKind == JsonValueKind.True;
+        if (picked)
+        {
+            var files = await FilePicker.Default.PickMultipleAsync(new PickOptions
+            {
+                PickerTitle = "选择聊天记录（可多选）",
+                FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+                {
+                    [DevicePlatform.WinUI] = new[] { ".txt", ".mht", ".mhtml", ".md", ".json", ".csv", ".log" },
+                    [DevicePlatform.Android] = new[] { "text/plain", "text/html", "text/markdown", "application/json", "text/csv" },
+                    [DevicePlatform.iOS] = new[] { "public.plain-text", "public.html", "public.json", "public.comma-separated-values-text" },
+                }),
+            });
+            if (files is not null)
+            {
+                foreach (var file in files)
+                {
+                    try { inputs.Add((file.FileName, await ChatLogImportService.ReadTextAsync(file))); }
+                    catch (Exception ex)
+                    {
+                        App.WriteLog("WebBridge.chatimport read -> " + ex.Message);
+                        inputs.Add((file.FileName, ""));
+                    }
+                }
+            }
+            if (inputs.Count == 0 && !p.TryGetProperty("text", out _))
+                return new { ok = false, cancelled = true, message = "这次没有选中文件。", sources = Array.Empty<object>() };
+        }
+
+        var pasted = OptionalText(p, "text");
+        if (pasted.Trim().Length > 0) inputs.Add(("粘贴的内容", pasted));
+
+        if (inputs.Count == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "chatimport.preview 需要 {text} 或 {pick:true}：得有一份聊天记录。");
+
+        var preview = await Task.Run(() => _chatImport.Combine(inputs, name, nickname));
+        if (!preview.Ok)
+            throw new WebBridgeException("E_REJECTED",
+                preview.Error.Length > 0 ? preview.Error : "这些内容里没有读出任何一句对话：格式可能不对，或者只有空白。");
+
+        var source = inputs.Count == 1 ? inputs[0].Name : $"{inputs.Count} 份记录";
+        _chatImport.Stage(new StagedChatImport { CharacterId = charId, Digest = preview.Digest, Source = source });
+
+        var d = preview.Digest;
+        return new
+        {
+            ok = true,
+            cancelled = false,
+            source,
+            message = $"读出 {d.Messages} 句（跳过 {d.Skipped} 处重复/空行）· 跨度 {Math.Max(1, d.SpanDays)} 天 · 初始好感 {d.Affection}/1000、信任 {d.Trust}/1000",
+            sources = preview.Sources.Select(row => new
+            {
+                name = row.Name,
+                format = row.Format,
+                messages = row.Messages,
+                skipped = row.Skipped,
+                note = row.Note,
+                error = row.Error,
+            }).ToList(),
+            duplicates = preview.DuplicatesDropped,
+            warnings = preview.Warnings,
+            digest = new
+            {
+                messages = d.Messages,
+                userMessages = d.UserMessages,
+                characterMessages = d.CharacterMessages,
+                otherMessages = d.OtherMessages,
+                spanDays = d.SpanDays,
+                affection = d.Affection,
+                trust = d.Trust,
+                characterSpeaker = d.CharacterSpeaker,
+                userSpeaker = d.UserSpeaker,
+                speakers = d.Speakers.Select(kv => new { name = kv.Key, messages = kv.Value }).ToList(),
+            },
+        };
+    }
+
+    /// <summary>
     /// <c>ai.provider.add</c>：接一家 OpenAI 兼容厂商 —— 端点必填，密钥一行一枚，可带首款模型。
     /// 只写设置，不改动正在跑的会话；下一次模型调用按新的厂商表轮换。
     /// </summary>
@@ -3577,6 +3673,18 @@ public sealed class WebBridge
         _engine.State.UserPersona = persona;
         var id = _saves.NewRun();
 
+        // 这一局如果带着导进来的聊天记录，就在 Commit 之前写进记忆与关系网：
+        // 写失败整局不落盘（apply 抛错时下面那句 Commit 不会跑到），不留下半成品。
+        string importText = "";
+        if (p.TryGetProperty("importChat", out var importFlag) && importFlag.ValueKind == JsonValueKind.True)
+        {
+            var staged = _chatImport.Take(charId);
+            if (staged is null)
+                throw new WebBridgeException("E_REJECTED", "导进来的那份聊天记录已经不在暂存里了（可能换过角色或重启过）：重新解析一次再开局。");
+            var outcome = await _chatImport.ApplyAsync(staged, _engine.State, ch);
+            importText = outcome.Summary;
+        }
+
         try { await _persona.InitializeAsync(_engine.State, charId); }
         catch (Exception ex) { App.WriteLog("WebBridge.save.new persona -> " + ex.Message); }
 
@@ -3586,7 +3694,7 @@ public sealed class WebBridge
             throw new WebBridgeException("E_REJECTED", "新存档没能写进磁盘：" + SaveErrorText());
 
         Emit("data.changed", new { what = "saves" });
-        return new { id, characterId = charId, character = ch.Profile.Name, label };
+        return new { id, characterId = charId, character = ch.Profile.Name, label, importText };
     }
 
     /// <summary><c>save.rename</c>：改写这一档的 meta.Label 并原子回写（<see cref="SaveManager.Rename"/>）。</summary>

@@ -819,6 +819,51 @@ const handlers = {
     MOCK_MAP.currentSceneId = hit.id;
     return { ok: true, route: [hit.id], seconds: 6 };
   },
+  'chatimport.preview': (params: Params<'chatimport.preview'>) => {
+    if (params.pick) {
+      throw { code: 'E_BAD_PARAMS' as const, message: '浏览器里不能选文件：把记录粘到下面那个框里。' };
+    }
+    const text = (params.text ?? '').trim();
+    if (!text) throw { code: 'E_BAD_PARAMS' as const, message: '先粘贴一段聊天记录，再点解析。' };
+    const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (lines.length < 2) throw { code: 'E_REJECTED' as const, message: '这些内容里没有读出任何一句对话：至少要两行。' };
+    const speakers = new Map<string, number>();
+    for (const line of lines) {
+      const hit = line.match(/^(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T][\d:]{4,8}\s+)?([^:：]{1,20})[:：]/);
+      const who = hit ? hit[1].trim() : '未知';
+      speakers.set(who, (speakers.get(who) ?? 0) + 1);
+    }
+    const rows = [...speakers.entries()].map(([name, messages]) => ({ name, messages }));
+    const messages = rows.reduce((sum, row) => sum + row.messages, 0);
+    return {
+      ok: true,
+      cancelled: false,
+      source: '粘贴的内容',
+      message: `读出 ${messages} 句（浏览器里的假后端只做粗数）`,
+      sources: [{ name: '粘贴的内容', format: 'txt', messages, skipped: 0, note: '假后端粗分', error: '' }],
+      duplicates: 0,
+      warnings: ['浏览器里的假后端只按「说话人：」粗分；真正的解析（合并、去重、关系推算）只在应用里跑。'],
+      digest: {
+        messages,
+        userMessages: 0,
+        characterMessages: 0,
+        otherMessages: messages,
+        spanDays: 1,
+        affection: 500,
+        trust: 500,
+        characterSpeaker: '',
+        userSpeaker: '',
+        speakers: rows,
+      },
+    };
+  },
+  'save.new': (params: Params<'save.new'>) => ({
+    id: 'mock-' + Math.random().toString(36).slice(2, 8),
+    characterId: params.characterId,
+    character: params.characterId,
+    label: params.label ?? '新的一局',
+    importText: params.importChat ? '浏览器里的假后端不写记忆：浏览器里只演示入口，记录没有真落盘。' : '',
+  }),
   'shop.catalog': () => ({
     coins: MOCK_SHOP.coins,
     wallet: '亲密币 ' + MOCK_SHOP.coins,

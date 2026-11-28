@@ -775,8 +775,16 @@ export type Requests = {
   };
   /** 开新的一局：重置局面、定主角、分新档号、把这一档的人设/世界整理成记忆、落盘。 */
   'save.new': {
-    params: { characterId: string; label?: string; worldId?: string; worldName?: string; persona?: string };
-    result: { id: string; characterId: string; character: string; label: string };
+    params: {
+      characterId: string;
+      label?: string;
+      worldId?: string;
+      worldName?: string;
+      persona?: string;
+      /** true = 把 chatimport.preview 暂存的那份聊天记录写进这一局（记忆、关系网、初始好感信任）。 */
+      importChat?: boolean;
+    };
+    result: { id: string; characterId: string; character: string; label: string; importText?: string };
   };
   /** 改写 meta.Label 并原子回写；写不进去整条应答失败。 */
   'save.rename': {
@@ -936,6 +944,14 @@ export type Requests = {
         }[];
       }[];
     };
+  };
+  /**
+   * 解析一份聊天记录（选文件 pick:true，或直接给 text）并暂存结果。
+   * 读不出任何对话时整条应答失败，error.message 是宿主原话；用户取消选文件是 cancelled:true。
+   */
+  'chatimport.preview': {
+    params: { charId: string; text?: string; pick?: boolean };
+    result: ChatImportPreviewView;
   };
   /** 接一家 OpenAI 兼容厂商：端点必填，密钥一行一枚（可多枚轮换），可顺带挂首款模型。 */
   'ai.provider.add': {
@@ -1238,6 +1254,29 @@ export type CharacterFields = {
 };
 
 /** 存档一行（saves.list）。 */
+/** chatimport.preview 的结果：几段来源 + 汇总 + 发言者。写进档发生在 save.new（importChat）。 */
+export type ChatImportPreviewView = {
+  ok: boolean;
+  cancelled: boolean;
+  source: string;
+  message: string;
+  sources: { name: string; format: string; messages: number; skipped: number; note: string; error: string }[];
+  duplicates: number;
+  warnings: string[];
+  digest: {
+    messages: number;
+    userMessages: number;
+    characterMessages: number;
+    otherMessages: number;
+    spanDays: number;
+    affection: number;
+    trust: number;
+    characterSpeaker: string;
+    userSpeaker: string;
+    speakers: { name: string; messages: number }[];
+  };
+};
+
 export type SaveRow = {
   id: string;
   label: string;
