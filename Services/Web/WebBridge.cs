@@ -371,6 +371,9 @@ public sealed class WebBridge
         "save.backup" => await SaveBackupAsync(),
         "save.branch" => await SaveBranchAsync(p),
         "save.export" => await SaveExportAsync(p),
+        "usage.stats" => await UsageStatsAsync(p),
+        "usage.price.set" => await UsagePriceSetAsync(p),
+        "usage.export" => await UsageExportAsync(),
         "app.openUrl" => await AppOpenUrlAsync(p),
         "cloud.pull" => await CloudPullAsync(p),
         "run.settings.get" => RunSettingsGet(),
@@ -660,6 +663,136 @@ public sealed class WebBridge
         if (rel is null) throw new WebBridgeException("E_BACKEND", "这张图没能写成头像（角色不存在或格式不支持）。");
         Emit("data.changed", new { what = "characters" });
         return new { canceled = false, avatarUrl = AssetUrl(rel) };
+    }
+
+    // ==================== 用量统计 ====================
+
+    /// <summary>用量账本：token 与花费都记在本地盘上（CostEstimatorService）。</summary>
+    private CostEstimatorService? Usage => Application.Current?.Handler?.MauiContext?.Services?
+        .GetService(typeof(CostEstimatorService)) as CostEstimatorService;
+
+    /// <summary>
+    /// <c>usage.stats</c>：总览（今日 / 近 7 天 / 累计）、三个维度的明细、时间序列、星期×小时热力与单价表。
+    /// 一页要的东西一次给齐，省得前端为同一份账本打五枪。
+    /// </summary>
+    private async Task<object?> UsageStatsAsync(JsonElement p)
+    {
+        var usage = Usage ?? throw new WebBridgeException("E_BACKEND", "用量账本没有注册到 DI，读不了统计。");
+        var days = p.TryGetProperty("days", out var d) && d.ValueKind == JsonValueKind.Number
+            ? Math.Clamp(d.GetInt32(), 7, 90)
+            : 14;
+
+        var overview = await usage.OverviewAsync();
+        var byModel = await usage.ModelUsageRowsAsync();
+        var byCharacter = await usage.CharacterUsageRowsAsync();
+        var byDay = await usage.DayUsageRowsAsync(days);
+        var heat = await usage.HeatmapAsync();
+        var prices = await usage.PricesAsync();
+
+        object Span(CostEstimatorService.UsageSpan span) => new
+        {
+            calls = span.Calls,
+            prompt = span.Prompt,
+            completion = span.Completion,
+            cachedInput = span.CachedInput,
+            cachedOutput = span.CachedOutput,
+            cost = Math.Round(span.Cost, 4),
+            billed = span.BilledTokens,
+            pricePerMillion = Math.Round(span.PricePerMillion, 3),
+        };
+
+        return new
+        {
+            hasPrices = usage.HasPrices,
+            overview = new
+            {
+                today = Span(overview.Today),
+                last7 = Span(overview.Last7),
+                all = Span(overview.All),
+            },
+            byModel = byModel.Select(row => new
+            {
+                model = row.Model,
+                calls = row.Calls,
+                prompt = row.Prompt,
+                completion = row.Completion,
+                cachedInput = row.CachedInput,
+                cachedOutput = row.CachedOutput,
+                cost = Math.Round(row.Cost, 4),
+            }).ToList(),
+            byCharacter = byCharacter.Select(row => new
+            {
+                name = row.Name,
+                id = row.Id,
+                calls = row.Calls,
+                prompt = row.Prompt,
+                completion = row.Completion,
+                cachedInput = row.CachedInput,
+                cachedOutput = row.CachedOutput,
+                cost = Math.Round(row.Cost, 4),
+            }).ToList(),
+            byDay = byDay.Select(row => new
+            {
+                day = row.Day.ToString("yyyy-MM-dd"),
+                calls = row.Calls,
+                prompt = row.Prompt,
+                completion = row.Completion,
+                cachedInput = row.CachedInput,
+                cachedOutput = row.CachedOutput,
+                cost = Math.Round(row.Cost, 4),
+            }).ToList(),
+            heat = heat.Select(bucket => new
+            {
+                weekday = bucket.Weekday,
+                hour = bucket.Hour,
+                tokens = bucket.Tokens,
+                calls = bucket.Calls,
+            }).ToList(),
+            prices = prices.Select(price => new
+            {
+                model = price.Model,
+                input = price.InputPerMillion,
+                output = price.OutputPerMillion,
+                cachedInput = price.CachedInputPerMillion,
+                cachedOutput = price.CachedOutputPerMillion,
+            }).ToList(),
+        };
+    }
+
+    /// <summary><c>usage.price.set</c>：录一个模型的单价（每百万 token，只填一侧也可以）。</summary>
+    private async Task<object?> UsagePriceSetAsync(JsonElement p)
+    {
+        var usage = Usage ?? throw new WebBridgeException("E_BACKEND", "用量账本没有注册到 DI，录不了单价。");
+        var model = OptionalText(p, "model").Trim();
+        if (model.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "usage.price.set 需要 {model}。");
+        double? Pick(string name)
+            => p.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : null;
+
+        var (ok, message) = await usage.SetPriceAsync(model, Pick("input"), Pick("output"), Pick("cachedInput"), Pick("cachedOutput"));
+        if (!ok) throw new WebBridgeException("E_REJECTED", message);
+        Emit("data.changed", new { what = "usage" });
+        return new { ok = true, model, message };
+    }
+
+    /// <summary><c>usage.export</c>：把账本导出成 CSV，交给系统保存对话框。</summary>
+    private async Task<object?> UsageExportAsync()
+    {
+        var usage = Usage ?? throw new WebBridgeException("E_BACKEND", "用量账本没有注册到 DI，导不出。");
+        var csv = await usage.ExportCsvAsync();
+        var fileName = $"用量账本_{DateTime.Now:yyyyMMdd_HHmm}.csv";
+        try
+        {
+            using var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(csv));
+            var saved = await CommunityToolkit.Maui.Storage.FileSaver.Default.SaveAsync(fileName, ms, CancellationToken.None);
+            if (!saved.IsSuccessful)
+                return new { ok = false, cancelled = true, fileName, message = "没有选保存位置，账本没导出。" };
+            return new { ok = true, cancelled = false, fileName, path = saved.FilePath, message = $"已导出 {fileName}。" };
+        }
+        catch (Exception ex)
+        {
+            App.WriteLog("WebBridge.UsageExport -> " + ex);
+            throw new WebBridgeException("E_BACKEND", "系统保存对话框没打开：" + ex.Message);
+        }
     }
 
     // ==================== 素材库（背景 / 音乐） ====================

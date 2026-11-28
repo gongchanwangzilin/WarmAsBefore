@@ -178,6 +178,60 @@ export type SubProfileView =
       history: { at: string; reason: string; tone: string; notes: string[] }[];
     };
 
+/** 一档用量：调用次数、四类 token、花费与平均每百万 token 的价。 */
+export type UsageSpanRow = {
+  calls: number;
+  prompt: number;
+  completion: number;
+  cachedInput: number;
+  cachedOutput: number;
+  cost: number;
+  billed: number;
+  pricePerMillion: number;
+};
+
+export type UsageModelRow = {
+  model: string;
+  calls: number;
+  prompt: number;
+  completion: number;
+  cachedInput: number;
+  cachedOutput: number;
+  cost: number;
+};
+
+export type UsageCharacterRow = UsageModelRow & { name: string; id: string };
+
+export type UsageDayRow = {
+  day: string;
+  calls: number;
+  prompt: number;
+  completion: number;
+  cachedInput: number;
+  cachedOutput: number;
+  cost: number;
+};
+
+export type UsageHeatRow = { weekday: number; hour: number; tokens: number; calls: number };
+
+export type UsagePriceRow = {
+  model: string;
+  input: number;
+  output: number;
+  cachedInput: number;
+  cachedOutput: number;
+};
+
+export type UsageStatsView = {
+  hasPrices: boolean;
+  overview: { today: UsageSpanRow; last7: UsageSpanRow; all: UsageSpanRow };
+  byModel: UsageModelRow[];
+  byCharacter: UsageCharacterRow[];
+  byDay: UsageDayRow[];
+  heat: UsageHeatRow[];
+  prices: UsagePriceRow[];
+};
+
 /** 素材库的一件背景（MP4 用自己的首帧当缩略图）。 */
 export type MaterialBackground = {
   id: string;
@@ -740,6 +794,13 @@ export type Requests = {
       }[];
     };
   };
+  /** 用量账本：一页的统计、录单价、导出 CSV。 */
+  'usage.stats': { params: { days?: number }; result: UsageStatsView };
+  'usage.price.set': {
+    params: { model: string; input?: number; output?: number; cachedInput?: number; cachedOutput?: number };
+    result: { ok: boolean; model: string; message: string };
+  };
+  'usage.export': { params: Record<string, never>; result: { ok: boolean; cancelled: boolean; fileName: string; path?: string; message: string } };
   /** 主界面那三下：摸头 / 拥抱 / 亲吻（亲吻有 40% 好感门槛，够不着就 refused）。 */
   'game.touch': {
     params: { kind: 'headpat' | 'hug' | 'kiss'; charId?: string };

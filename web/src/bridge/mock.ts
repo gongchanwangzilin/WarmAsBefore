@@ -356,6 +356,63 @@ const handlers = {
     const line = params.kind === 'hug' ? 'TA 轻轻抱住了你，很温暖。' : 'TA 被摸了摸头，害羞地笑了。';
     return { ok: true, refused: false, kind: params.kind, line, reason: '摸头', affection: 630, gained: 20 };
   },
+  'usage.stats': () => {
+    const span = (calls: number, prompt: number, completion: number, cached: number, cost: number) => ({
+      calls,
+      prompt,
+      completion,
+      cachedInput: cached,
+      cachedOutput: 0,
+      cost,
+      billed: prompt + completion,
+      pricePerMillion: cost > 0 && prompt + completion > 0 ? Math.round((cost / (prompt + completion)) * 1e6 * 1000) / 1000 : 0,
+    });
+    const today = new Date();
+    const byDay = Array.from({ length: 14 }, (_, i) => {
+      const at = new Date(today.getTime() - (13 - i) * 86_400_000);
+      const calls = [3, 0, 5, 8, 2, 0, 6, 9, 4, 1, 7, 0, 3, 6][i];
+      return {
+        day: `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`,
+        calls,
+        prompt: calls * 3800,
+        completion: calls * 620,
+        cachedInput: calls * 1200,
+        cachedOutput: 0,
+        cost: Math.round(calls * 0.012 * 1000) / 1000,
+      };
+    });
+    return {
+      hasPrices: true,
+      overview: {
+        today: span(6, 22800, 3720, 7200, 0.072),
+        last7: span(38, 144400, 23560, 45600, 0.456),
+        all: span(64, 243200, 39680, 76800, 0.768),
+      },
+      byModel: [
+        { model: 'gpt-6.2-sol', calls: 40, prompt: 152000, completion: 26000, cachedInput: 48000, cachedOutput: 0, cost: 0.52 },
+        { model: 'claude-haiku-5-5', calls: 24, prompt: 91200, completion: 13680, cachedInput: 28800, cachedOutput: 0, cost: 0.248 },
+      ],
+      byCharacter: [
+        { name: '沈砚', id: 'demo', calls: 48, prompt: 180000, completion: 31000, cachedInput: 60000, cachedOutput: 0, cost: 0.61 },
+        { name: '（未标记）', id: '', calls: 16, prompt: 63200, completion: 8680, cachedInput: 16800, cachedOutput: 0, cost: 0.158 },
+      ],
+      byDay,
+      heat: Array.from({ length: 7 }, (_, weekday) =>
+        Array.from({ length: 24 }, (_, hour) => ({
+          weekday,
+          hour,
+          tokens: ((weekday * 24 + hour) * 37) % 2600,
+          calls: ((weekday * 24 + hour) * 7) % 9,
+        })),
+      ).flat(),
+      prices: [
+        { model: 'gpt-6.2-sol', input: 2, output: 10, cachedInput: 0.2, cachedOutput: 0 },
+        { model: 'claude-haiku-5-5', input: 0.1, output: 0.5, cachedInput: 0.01, cachedOutput: 0 },
+      ],
+    };
+  },
+  'usage.price.set': (params: Params<'usage.price.set'>) => ({ ok: true, model: params.model, message: '已记录单价。' }),
+  'usage.export': () => ({ ok: true, cancelled: false, fileName: '用量账本.csv', message: '已导出。' }),
   'materials.list': () => ({
     backgrounds: [
       { id: 'bg1', name: '书房 · 灯下', format: 'png', isVideo: false, url: '', thumbUrl: '' },
