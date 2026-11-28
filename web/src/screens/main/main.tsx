@@ -196,6 +196,7 @@ export function Main({ bridge, navigate }: ScreenProps) {
   const day = dateLabel(now);
   const clock = timeLabel(now);
 
+  const [touching, setTouching] = useState<'headpat' | 'hug' | 'kiss' | null>(null);
   const [widgets, setWidgets] = useState<WidgetRow[]>(WIDGETS);
   const [buttons, setButtons] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(TOP_BUTTONS.map((b) => [b.id, true])),
@@ -267,6 +268,22 @@ export function Main({ bridge, navigate }: ScreenProps) {
       setSendHint(cause instanceof Error ? cause.message : '这句话没有送出去。');
     } finally {
       setSending(false);
+    }
+  };
+
+  // 摸头 / 拥抱 / 亲吻：落的是好感点数与一条「值得记住」，TA 那句话直接接在对话里。
+  const touch = async (kind: 'headpat' | 'hug' | 'kiss') => {
+    if (touching) return;
+    setTouching(kind);
+    setSendHint('');
+    try {
+      const result = await bridge.request('game.touch', { kind });
+      setMessages((prev) => [...prev, { id: `touch-${kind}-${prev.length}`, mine: false, text: result.line }]);
+      if (result.refused) setSendHint('');
+    } catch (cause) {
+      setSendHint(cause instanceof Error ? cause.message : '这一下没落下去。');
+    } finally {
+      setTouching(null);
     }
   };
 
@@ -489,9 +506,6 @@ export function Main({ bridge, navigate }: ScreenProps) {
                     if (event.key === 'Enter') void send();
                   }}
                 />
-                <button type="button" className="m-ibtn" disabled>
-                  文件
-                </button>
                 <button type="button" className="m-ibtn" onClick={() => setGiftOpen(true)}>
                   礼物
                 </button>
@@ -549,14 +563,20 @@ export function Main({ bridge, navigate }: ScreenProps) {
                 </div>
               ) : null}
               <div className="mg__quick">
-                <button type="button" className="m-btn" disabled>
-                  摸摸头
+                <button type="button" className="m-btn" onClick={() => void touch('headpat')} disabled={touching !== null}>
+                  {touching === 'headpat' ? '摸摸头…' : '摸摸头'}
                 </button>
-                <button type="button" className="m-btn" disabled>
-                  抱抱
+                <button type="button" className="m-btn" onClick={() => void touch('hug')} disabled={touching !== null}>
+                  {touching === 'hug' ? '抱抱…' : '抱抱'}
                 </button>
-                <button type="button" className="m-btn" disabled>
-                  亲吻
+                <button
+                  type="button"
+                  className="m-btn"
+                  onClick={() => void touch('kiss')}
+                  disabled={touching !== null}
+                  title={live.affection < 400 ? '好感 40% 以上才会接住这一个' : undefined}
+                >
+                  {touching === 'kiss' ? '亲吻…' : '亲吻'}
                 </button>
                 {lastReply ? (
                   <button
@@ -597,12 +617,6 @@ export function Main({ bridge, navigate }: ScreenProps) {
                   if (event.key === 'Enter') void send();
                 }}
               />
-              <button type="button" className="m-ibtn" disabled>
-                文件
-              </button>
-              <button type="button" className="m-ibtn" disabled>
-                表情
-              </button>
               <button type="button" className="m-ibtn" onClick={() => setGiftOpen(true)}>
                 礼物
               </button>

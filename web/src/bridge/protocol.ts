@@ -740,6 +740,11 @@ export type Requests = {
       }[];
     };
   };
+  /** 主界面那三下：摸头 / 拥抱 / 亲吻（亲吻有 40% 好感门槛，够不着就 refused）。 */
+  'game.touch': {
+    params: { kind: 'headpat' | 'hug' | 'kiss'; charId?: string };
+    result: { ok: boolean; refused: boolean; kind: string; line: string; reason?: string; affection: number; gained: number };
+  };
   /** 素材库：列表、导入背景、导入音乐、改名、删除。 */
   'materials.list': { params: Record<string, never>; result: MaterialList };
   'materials.importBackground': { params: Record<string, never>; result: { canceled: boolean; id: string; message: string } };

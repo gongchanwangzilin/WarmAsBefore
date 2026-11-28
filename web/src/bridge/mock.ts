@@ -349,6 +349,13 @@ const handlers = {
   }),
   'memory.tag.add': (params: Params<'memory.tag.add'>) => ({ ok: true, tag: params.tag, subject: params.subject || 'event' }),
   'memory.tag.remove': (params: Params<'memory.tag.remove'>) => ({ ok: true, tag: params.tag }),
+  'game.touch': (params: Params<'game.touch'>) => {
+    if (params.kind === 'kiss') {
+      return { ok: false, refused: true, kind: 'kiss', line: 'TA 脸红了，躲开了…… 好感还不够呢。', affection: 620, gained: 0 };
+    }
+    const line = params.kind === 'hug' ? 'TA 轻轻抱住了你，很温暖。' : 'TA 被摸了摸头，害羞地笑了。';
+    return { ok: true, refused: false, kind: params.kind, line, reason: '摸头', affection: 630, gained: 20 };
+  },
   'materials.list': () => ({
     backgrounds: [
       { id: 'bg1', name: '书房 · 灯下', format: 'png', isVideo: false, url: '', thumbUrl: '' },

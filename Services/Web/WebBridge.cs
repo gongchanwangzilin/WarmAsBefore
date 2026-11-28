@@ -307,6 +307,7 @@ public sealed class WebBridge
         "chat.unread.summary" => await ChatUnreadSummaryAsync(),
         "chat.history" => await ChatHistoryAsync(p),
         "chat.send" => await ChatSendAsync(p),
+        "game.touch" => await GameTouchAsync(p),
         "chat.attach" => await ChatAttachAsync(p),
         "chat.sendSticker" => await ChatSendStickerAsync(p),
         "stickers.list" => await StickersListAsync(),
@@ -2716,6 +2717,64 @@ public sealed class WebBridge
     };
 
     // ==================== 会话里的媒体（图片 / 表情 / 文件） ====================
+
+    /// <summary>
+    /// <c>game.touch</c>：主界面那三下（摸头 / 拥抱 / 亲吻）。
+    /// 落的是 <see cref="Models.CharacterState.Affection"/> 的点数轨道 + 一条「值得记住」的记忆 ——
+    /// 亲吻的门槛仍是旧刻度的 40（好感 40%），换算一次保持原意，不把 40 直接当 40 点。
+    /// 返回的那句话给界面接在对话里；数值变化靠 <c>data.changed</c> 让读数自己刷新。
+    /// </summary>
+    private async Task<object?> GameTouchAsync(JsonElement p)
+    {
+        var kind = OptionalText(p, "kind").Trim().ToLowerInvariant();
+        var (delta, reason, line, gate) = kind switch
+        {
+            "headpat" => (2, "摸头", "TA 被摸了摸头，害羞地笑了。", 0),
+            "hug" => (3, "拥抱", "TA 轻轻抱住了你，很温暖。", 0),
+            "kiss" => (5, "亲吻", "TA 踮起脚尖，在你脸颊上轻轻一吻。", 40),
+            _ => throw new WebBridgeException("E_BAD_PARAMS", "game.touch 的 kind 只认 headpat / hug / kiss。"),
+        };
+
+        var charId = OptionalText(p, "charId");
+        if (charId.Length == 0) charId = _engine.State.CharacterId ?? "";
+        if (charId.Length == 0) throw new WebBridgeException("E_REJECTED", "还没有进入存档：现在没有可以摸的那个人。");
+        if (!_engine.Roster.TryGetValue(charId, out var ch))
+            throw new WebBridgeException("E_REJECTED", "这一档里的角色不在名册上，摸不到。");
+
+        if (gate > 0 && Helpers.AffectionScale.ToLegacy(ch.State.Affection) < gate)
+        {
+            var refused = "TA 脸红了，躲开了…… 好感还不够呢。";
+            return new
+            {
+                ok = false,
+                refused = true,
+                kind,
+                line = refused,
+                affection = ch.State.Affection,
+                gained = 0,
+            };
+        }
+
+        var before = ch.State.Affection;
+        ch.State.Affection = Helpers.AffectionScale.Clamp(before + Helpers.AffectionScale.FromLegacy(delta));
+        var actual = ch.State.Affection - before;
+        ch.State.LastSeen = DateTime.UtcNow;
+        await _characters.UpdateAsync(ch);
+        if (actual != 0)
+            await _human.StoreAsync(charId, line, HumanMemoryKind.Important, Math.Clamp(0.5 + actual / 40.0, 0.5, 0.95));
+
+        Emit("data.changed", new { what = "characters" });
+        return new
+        {
+            ok = true,
+            refused = false,
+            kind,
+            line,
+            reason,
+            affection = ch.State.Affection,
+            gained = actual,
+        };
+    }
 
     /// <summary>
     /// <c>chat.attach</c>：弹系统的选图/选文件框，把选中的文件拷进 <c>assets/chat/{角色}/{yyyyMM}/</c>，
