@@ -79,6 +79,37 @@ function editSettings(edit: Params<'settings.set'>): void {
   }
 }
 
+/** 假商店：几件真实种子商品，货架与账本都是内存里的，页面在浏览器里也有得看。 */
+const MOCK_SHOP = {
+  coins: 520,
+  syncRepo: '',
+  items: [
+    { id: 'drink-pearl', name: '招牌珍珠奶茶', category: '饮品', desc: '经典黑糖珍珠，暖心暖胃', price: 16, ticket: false, owned: 0, merchant: '茶语茶馆', emoji: '🧋' },
+    { id: 'drink-coconut', name: '生椰拿铁', category: '饮品', desc: '椰香浓郁，咖啡醇厚', price: 24, ticket: false, owned: 0, merchant: '茶语茶馆', emoji: '☕' },
+    { id: 'sweet-strawberry', name: '草莓蛋糕', category: '甜品', desc: '草莓口味的蛋糕，甜度刚好', price: 28, ticket: false, owned: 0, merchant: '甜屋', emoji: '🍰' },
+    { id: 'gift-rose', name: '玫瑰花束', category: '礼品', desc: '11朵红玫瑰，表白必备', price: 99, ticket: false, owned: 0, merchant: '花间集', emoji: '🌹' },
+    { id: 'ticket-park', name: '游乐园门票', category: '场景券', desc: '解锁【游乐园】场景，旋转木马、过山车', price: 168, ticket: true, owned: 0, merchant: '美了么', emoji: '🎡' },
+  ],
+};
+
+/** 假后端没有云存档：列表回一句实情，页面就不会假装「已经同步过」。 */
+const MOCK_CLOUD = {
+  ok: false,
+  message: '浏览器里的假后端没有云存档：云同步只在应用里可用。',
+  deviceName: '这台电脑',
+  lastSyncUtc: '',
+  saves: [] as { key: string }[],
+};
+
+const MOCK_RUN = {
+  active: false,
+  saveId: '',
+  character: '',
+  worldId: '',
+  worldName: '',
+  persona: '',
+};
+
 const handlers = {
   'ui.tokens': () => ({ tokens: MOCK_TOKENS, theme: 'light' as const }),
   'palette.swatches': () => ({
@@ -109,6 +140,35 @@ const handlers = {
     }
     store.appearance = structuredClone(params.appearance);
     return { appearance: store.appearance };
+  },
+  'app.quit': () => ({ quitting: false }),
+  'pet.sfx': (params: Params<'pet.sfx'>) => ({ played: false, category: params.category }),
+  'app.openUrl': () => ({ opened: false }),
+  'import.zip': () => ({ ok: false, cancelled: true, kind: '', message: '浏览器里的假后端不能选文件。' }),
+  'save.backup': () => ({ ok: false, cancelled: true, count: 0, message: '浏览器里的假后端不能选目录。' }),
+  'cloud.sync': () => ({ ok: false, message: '浏览器里的假后端没有云存档。' }),
+
+  'shop.catalog': () => ({
+    coins: MOCK_SHOP.coins,
+    wallet: '亲密币 ' + MOCK_SHOP.coins,
+    record: '小游戏战绩：0 胜 0 负',
+    syncRepo: MOCK_SHOP.syncRepo,
+    items: MOCK_SHOP.items,
+  }),
+  'shop.buy': () => ({ ok: false, message: '浏览器里的假后端只演示，不真的买东西。', coins: MOCK_SHOP.coins, owned: 0 }),
+  'shop.gift': () => ({ ok: false, message: '浏览器里的假后端只演示，不真的送礼。', coins: MOCK_SHOP.coins, owned: 0 }),
+  'shop.use': () => ({ ok: false, message: '浏览器里的假后端只演示，不真的使用。', coins: MOCK_SHOP.coins, owned: 0 }),
+  'shop.generate': () => ({ ok: false, message: '浏览器里的假后端没有 AI 选品。', coins: MOCK_SHOP.coins }),
+  'shop.sync': (params: Params<'shop.sync'>) => ({
+    ok: false,
+    repo: params.repo ?? '',
+    message: '浏览器里的假后端没有 GitHub 同步。',
+  }),
+  'cloud.list': () => ({ ...MOCK_CLOUD }),
+  'cloud.pull': () => ({ ok: false, message: '浏览器里的假后端没有云存档。' }),
+  'run.settings.get': () => ({ ...MOCK_RUN }),
+  'run.settings.update': () => {
+    throw { code: 'E_REJECTED' as const, message: '还没有进入任何一局，改不了本局设定。' };
   },
   'nav.open': (params: Params<'nav.open'>) => ({ accepted: KNOWN_ROUTES.has(params.route) }),
   'nav.back': () => ({ accepted: true }),

@@ -17,14 +17,14 @@
 | 7 | 全站假成功：没调用后端就说「已保存」 | 7de2100「全站假成功清理」 | 成功文案只在 `await` 真返回后写；失败把宿主那句上屏 | 已修 | 「已保存」全仓 4 处，都在 `bridge.request(...)` 之后；`settings-ai/saveRules.tsx:131-137` 有 catch 分支 |
 | 8 | 宿主回裸对象、前端按 `{ appearance }` 取 → 永远判成「没下发」走空态 | e7e70e4 | C# 侧包一层 `new { appearance = ... }` | 已修 | `Services/Web/WebBridge.cs` `AppearanceGet`；`lib/useAppearance.ts:63`；`bridge/protocol.ts:182` |
 | 9 | 前端事件通道还没挂好时，宿主发的事件直接丢（启动提示就是这么丢的） | 2d2b967 | 未就绪入 `Pending`，`ui.ready` 时 `FlushPending` | 已修 | `WebBridge.cs:341-347`、`:859`；前端 `main.tsx:104` 发 `ui.ready` |
-| 10 | 构建产物入库（`binVerifyBuild 2/`，497 个文件） | 7de2100 | — | **仍在** | `git ls-files \| grep -c "^binVerifyBuild"` = 497；`git check-ignore "binVerifyBuild 2/Acornima.dll"` 退出码 1（未被忽略）。**待办**：`.gitignore` 加 `binVerifyBuild*/` |
-| 11 | 复刻期的临时脚本/冒烟产物入库 | e7e70e4 加 `.audit.js/.audit2.js`；9cbbfad 清 `web/tmp` | 从树里删掉 | 基本已修，剩一个空文件 | `git ls-files web \| grep -v src` 只剩 `web/.gitignore` 和 `web/routes_tmp.txt`（0 字节）。**待办**：删 `routes_tmp.txt` |
+| 10 | 构建产物入库（`binVerifyBuild 2/`，497 个文件） | 7de2100 | — | **本轮已修** | 497 个文件已 `git rm --cached`（工作区里的文件保留），`.gitignore` 加 `binVerifyBuild*/`；`git ls-files \| grep -c "^binVerifyBuild"` = 0 |
+| 11 | 复刻期的临时脚本/冒烟产物入库 | e7e70e4 加 `.audit.js/.audit2.js`；9cbbfad 清 `web/tmp` | 从树里删掉 | **已修**（`routes_tmp.txt` 本轮删除） | `git ls-files web \| grep -v src` 现在只剩 `web/.gitignore` |
 | 12 | 胶囊按钮回潮（圆角 22px / 999px 胶囊 vs 全站切角合同） | 4a1cad2「恢复原圆角（胶囊收掉）」+ DESIGN-ENTRY §5 | 按钮一律 `border-radius:0` + 右上 7px 切角 | 潜伏 | 历史 `.mc__foot .m-btn` 是 `border-radius:22px`。本轮恢复该页样式时按切角重写，没有复刻胶囊；`main.css:5-25` 现为 `clip-path` 切角 |
 | 13 | 硬编码颜色（`#hex` / `rgb()`）绕过令牌 | CONVENTIONS 硬规则 1 | 只写 `var(--w-*)` 与墨阶 | 已守 | `grep -rnE "'#[0-9a-fA-F]{3,8}'" src --include=*.tsx` = 0；页面 css 里 0 处 `rgba(`，唯一一处在 `select.css` 的 `var(--w-shadow-float, …)` 兜底值里（与 `kit.css:768` 同一写法） |
-| 14 | 六档字号必须与行高成对，不许出现字面行高 | kit.css 文件头合同（2c801d3 立） | 每条 `font-size` 旁边配 `--w-lh-*` | **仍在** | 字面行高 31 处，集中在 `main.css`、`savechat.css`。**待办**：逐条换令牌 |
-| 15 | 实现改了、注释和旧选择器没跟着改 | 2d2b967 | — | **仍在** | `components/kit.tsx:350` 注释仍写「下拉（Picker）：原生 select」；`styles/kit.css:532` 还留着 `.k-select select`。**待办**：kit.tsx / kit.css |
-| 16 | `.picker` 在本轮之后成为死 CSS | 本轮（改掉最后两个调用方） | — | **仍在**（死代码） | `grep -rn 'className="picker"' src` = 0；`styles/app.css:568,582` 仍有规则。**待办**：app.css |
-| 17 | `BackChip` 用 `[class*="back" i]` 判「页面自己画了回退」→ 任何含 `back` 的类名都会让它永远消失，整页没有退出口 | e7e70e4 | — | 潜伏 | `BackChip.tsx:47`。当前命中 `mg__backend`/`mc__back`/`qw-top__act--back`，都真是回退；只要有人加 `.xxx__background` 就静默失效。**待办**：BackChip（收窄成白名单） |
+| 14 | 六档字号必须与行高成对，不许出现字面行高 | kit.css 文件头合同（2c801d3 立） | 每条 `font-size` 旁边配 `--w-lh-*` | **基本已修** | 可成对的 24 处已换成 `var(--w-lh-*)`（值完全相等，无视觉变化）；剩下 18 处是 `1`（字形单行）、`0`（隐藏层）、`1.65/1.7`（长阅读段）这类刻意值，不属于六档 |
+| 15 | 实现改了、注释和旧选择器没跟着改 | 2d2b967 | — | **本轮已修** | `kit.tsx` 注释已是「自绘列表，不用原生 select」；`.k-select select` 与 `.k-select i` 两条死规则已删 |
+| 16 | `.picker` 在本轮之后成为死 CSS | 本轮（改掉最后两个调用方） | — | **本轮已修** | `className="picker"` 0 处；`app.css` 里 `.picker` / `.picker option` 两条规则已删 |
+| 17 | `BackChip` 用 `[class*="back" i]` 判「页面自己画了回退」→ 任何含 `back` 的类名都会让它永远消失，整页没有退出口 | e7e70e4 | — | **已爆发 → 本轮已修** | 老写法确实被 `mg__backend`（超级监测页的「后端」面板，名字里的 back 是 backend）命中：那一页既没页头回退、补位键也被判成「自己有」。现收窄成白名单 `[data-back] .ph__back .bar__back .hd__back .mc__back .qw-top__act--back`（`components/BackChip.tsx:47`） |
 | 18 | QV 跨档串会话、读档时顺手写盘 | 2c801d3 | 只读当前档 | 未验证 | `screens/save-chat/qvclient.tsx` 正在被别人改，不动 |
 | 19 | 相机预览起停竞态、窗口隐身不停 | 38a03e9 | 显式开关 + 隐身即停 | 未验证 | 属于 C# 相机服务，本轮未读 |
 | 20 | 3D 层建链原生崩溃（DXGI_ERROR_INVALID_CALL / stowed exception） | 8d4445e · 059f20d · 31f731e · 4f3cfcf | 不在尺寸事件里重入建链，改「一次机会制」；后来又停用整层 | 未验证 | 同上。要确认得跑起应用看监测页 |
@@ -34,11 +34,29 @@
 | 24 | `web/dist` 被打进仓库 | aa08bc0 前后 | `.gitignore` 排除 | 已修 | `git ls-files web/dist` = 0；`.gitignore:370,400` |
 | 25 | 空 `catch` 把异常吞掉、`console.log` 残留 | c09ad38（263 处空 catch 归类，13 处补日志，插件钩子改 fail-closed） | 分类 + 补日志 + fail-closed | 已修 | `grep -rn "catch {}\|catch (..) {}"` = 0；`console.(log\|debug)` = 0 |
 
+| 26 | 每页两层 `.page` 嵌套滚动容器（`PageDeck` 包一层、`PageShell` 又包一层） | 复刻期 | — | **本轮已修** | 修前 `scrollprobe` 在 `/shop` 量到 `chain: [page 807/807, page 4139/807]`，两层都是 `overflow-y:auto`；`PageShell` 改为只交出 children 后是 `chain: [page 4139/807]` |
+| 27 | `/appearance` 是死路由：`App.tsx` 有渲染分支，`routes.ts` 没这条路由；同时「外观与主题」有两份实现（`pages/AppearancePage.tsx` 502 行 vs `screens/section/settingssection.tsx`） | 复刻期 | — | **本轮已修** | 修前 `#/appearance` 落到标题页（title=温暖如初）。现在 `LEGACY` 把它接到 `/settingssection?key=appearance`；配色预设抽成 `components/PresetCard.tsx` 挂到分类页（修前分类页没有「配色」卡，修后 `.preset` 五颗）；重复页删除，tsc 0 错误 |
+| 28 | 认不出的地址被 `matchRoute` 静默换成标题页：写错链接 / 宿主推来旧路由名，看起来像「自己点错了」 | 复刻期 | — | **本轮已修** | `routes.ts` 返回 `NOT_FOUND`，`pages/NotFoundPage.tsx` 明说找不到 + 回标题。`#/nope` 实测 title=「这一页不存在」 |
+| 29 | 60+ 颗钮没有 `onClick` 却照样有悬停/按下反馈，点了什么都不发生（购买、导入存档、导出数据包、试听…） | 复刻期 | — | **本轮已修（呈现层）** | `GlassButton`/`SignalButton` 无处理器时自动 `disabled` + `aria-disabled` + `title="这一项还没接到后端，先不可用"`，视觉 0.45。实测存档页「导入存档」`{disabled:true, opacity:"0.45"}`。**仍欠**：逐个接后端方法（见交付说明） |
+| 30 | `AppShell.xaml.cs` 把 `newcharacter` 注册了两次 | 复刻期 | — | **本轮已修** | `grep -oE 'RegisterRoute\("…' \| uniq -d` 修前 1 条，修后 0 条。MAUI 同名注册会抛「already registered」，启动即挂 |
+| 31 | 标题页页脚「桌宠设置」「退出游戏」两颗钮没有处理器 | 复刻期 | — | **本轮已修** | 桌宠设置 → `/petsettings`（实测 hash 到位）；退出游戏 → 新桥方法 `app.quit`（`WebBridge.AppQuit`，退不掉时页面留原话，不假装退过） |
+| 32 | 桌宠整页：点角色就退出（源码里单击是「嘀咕一句」），且页面上有两个回退目标 | 复刻期 | — | **本轮已修** | `screens/games/pet.tsx`：立绘区不再是按钮、不带 `data-back`，退出口只剩左下那颗；`data-back` 从 2 处降到 1 处 |
+| 33 | 结构问题只靠人眼，三张表（routes / manifest / 组入口）漏一行就白屏，且 tsc 永远 0 错误 | 本轮 | 新增 `scripts/check-structure.mjs` + `npm run check` | **新增守卫** | 检查：路由↔清单↔组入口对齐、`navigate('/x')` 目标存在、同名路由注册、`PageShell` 不得再包 `.page`。负例验证：临时加一条没有清单的路由 → 退出码 1 并指出 `manifest.ts` 那一行 |
+
+| 34 | 商店整页是静态复刻：商品硬编码、买卖只在本地 `Inert`，钱包永远是 0 | 复刻期 | — | **本轮已接真后端** | 新增 `shop.catalog / buy / gift / use / generate / sync`，页面改为读 ShopService；实测货架 5 条（mock）、钱包有数、送礼/使用在没买过时禁用。顺手修了 ShopService 读盘后没把已购数量补进种子货架（重开应用后每件都显示没买过） |
+| 35 | 云存档页只有门禁卡，没有列表、没有取回 | 复刻期 | — | **本轮已接真后端** | 新增 `cloud.list / pull / sync`；页面列出「本机 / 其他设备」两段，取回失败把宿主原话上屏；`立即同步`、`测试连接` 也接上了 |
+| 36 | 存档页「导入存档 / 备份全部」是禁用的摆设 | 复刻期 | — | **本轮已接真后端** | 新增 `import.zip`（SmartImporter 按内容判断角色/存档/插件/素材）与 `save.backup`（目录选择 + SaveManager.Backup）；取消选择不算失败 |
+| 37 | 游戏内菜单「本局设定」是禁用行，Web 端根本没有这一页 | 复刻期 | — | **本轮已实现** | 新增 `run.settings.get / update`（改世界绑定与人设，重整理人设记忆并落盘）；`/newrun?edit=1` 走 `EditRun`，菜单那一行指向它。没进局时明说「还没有进入任何一局」 |
+| 38 | 桌宠设置三颗「试听」全是死钮 | 复刻期 | — | **本轮已接真后端** | 新增 `pet.sfx` → `PetService.PlayPetSfx`，三个试听分别播 tap / typing；走的是桌宠自己的音量与素材解析 |
+| 39 | 赞助页与 B 站主页打不开（外链没有通道） | 复刻期 | — | **本轮已接真后端** | 新增 `app.openUrl`（只收 http/https），两处外链接到系统浏览器，打不开就把原因留在页上 |
+| 40 | 手机上开关 46×27、返回 41×25，低于 44 落点 | 复刻期 | — | **本轮已修** | `app.css` 增加 `@media (pointer: coarse)`：开关用 `::after` 向外扩 9px（视觉尺寸不变）、返回/文字钮最小高度 44。实测 coarse=true、开关上方 7px 的取点命中开关、返回高 44 |
+
 ## 统计
 
-- 共 **25** 条。已修/已守 **15** 条，其中本轮修掉 **4** 条（#1 #3 #4 #5）。
-- **仍存在 5** 条（#10 #11 #14 #15 #16），**潜伏 2** 条（#12 #17），**未验证 3** 条（#18 #19 #20）。
-- 可复现的机械检查（推荐放进 CI）：
+- 共 **40** 条。已修/已守 **33** 条，其中本轮修掉 **19** 条（#10 #11 #14 #15 #16 #17 #26–#40 里除 #30 以外的全部）。
+- **仍未完成 0** 条机械项；**潜伏 1** 条（#12 胶囊回潮），**未验证 3** 条（#18 #19 #20，要跑应用才敢下结论）。
+- 可复现的机械检查：`npm run check`（结构守卫，见 #33）已覆盖 #26 #28 #29 的成因与 #30；
+  其余三条仍靠手跑：
   `grep -rn "<select" web/src --include=*.tsx`、`grep -rnE "#[0-9a-fA-F]{3,8}(')" web/src --include=*.tsx`、
   `git ls-files | grep -c "^binVerifyBuild"`、以及「className 有、CSS 无」的集合比对（#2/#3 的成因）。
 

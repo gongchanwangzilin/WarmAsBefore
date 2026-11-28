@@ -155,6 +155,31 @@ export type SettingEdit =
   | { key: 'story.autoSave'; value: boolean }
   | { key: 'language.locale'; value: SettingsValues['language']['locale'] };
 
+/** 商店的一件商品（C# 的 Models/ShopItem，只取页面上真的用得到的字段）。 */
+export type ShopItemRow = {
+  id: string;
+  name: string;
+  category: string;
+  desc: string;
+  price: number;
+  ticket: boolean;
+  owned: number;
+  merchant: string;
+  emoji: string;
+};
+
+/** 云存档里的一份远端存档（C# 的 CloudSaveEntry）。 */
+export type CloudSaveRow = {
+  key: string;
+  saveId: string;
+  name: string;
+  device: string;
+  savedAtUtc: string;
+  sizeBytes: number;
+  currentDevice: boolean;
+  existsLocally: boolean;
+};
+
 /** 一行一个方法：params 是请求的载荷，result 是 ok 时的载荷。 */
 export type Requests = {
   'ui.ready': { params: Record<string, never>; result: { ok: boolean } };
@@ -230,6 +255,53 @@ export type Requests = {
       /** active=false 时 saveId 与 character 都是空串 */
       run: { active: boolean; saveId: string; character: string };
     };
+  };
+  /** 退出整个应用（标题页脚那颗「退出游戏」）。退不掉时 quitting=false，前端把原因留在页上。 */
+  'app.quit': {
+    params: Record<string, never>;
+    result: { quitting: boolean };
+  };
+  /** 用系统浏览器打开一条 http(s) 链接（赞助页、主页这类外链）。 */
+  'app.openUrl': { params: { url: string }; result: { opened: boolean } };
+  /** 选一个 .zip 资料包交给宿主：按内容判断是角色 / 存档 / 插件 / 素材。 */
+  'import.zip': {
+    params: Record<string, never>;
+    result: { ok: boolean; cancelled: boolean; kind: string; message: string };
+  };
+  /** 选一个目录，把存档整份备份过去。 */
+  'save.backup': {
+    params: Record<string, never>;
+    result: { ok: boolean; cancelled: boolean; count: number; message: string };
+  };
+  /** 立刻做一次云存档双向同步。 */
+  'cloud.sync': { params: Record<string, never>; result: { ok: boolean; message: string } };
+  /** 试听桌宠音效：tap / typing / purr（走桌宠自己的播放通道）。 */
+  'pet.sfx': { params: { category: 'tap' | 'typing' | 'purr' }; result: { played: boolean; category: string } };
+  /** 商店：整张货架 + 钱包 + 战绩。 */
+  'shop.catalog': {
+    params: Record<string, never>;
+    result: { coins: number; wallet: string; record: string; syncRepo: string; items: ShopItemRow[] };
+  };
+  /** 买 / 送 / 用：三件事都由宿主做，前端只把回的原话上屏。 */
+  'shop.buy': { params: { id: string }; result: { ok: boolean; message: string; coins: number; owned: number } };
+  'shop.gift': { params: { id: string }; result: { ok: boolean; message: string; coins: number; owned: number } };
+  'shop.use': { params: { id: string }; result: { ok: boolean; message: string; coins: number; owned: number } };
+  'shop.generate': { params: { prompt: string }; result: { ok: boolean; message: string; coins: number } };
+  'shop.sync': { params: { repo?: string }; result: { ok: boolean; message: string; repo: string } };
+  /** 云存档：远端清单 / 取回一份。 */
+  'cloud.list': {
+    params: Record<string, never>;
+    result: { ok: boolean; message: string; deviceName: string; lastSyncUtc: string; saves: CloudSaveRow[] };
+  };
+  'cloud.pull': { params: { key: string }; result: { ok: boolean; message: string } };
+  /** 本局设定：这一局绑的世界与用户人设。 */
+  'run.settings.get': {
+    params: Record<string, never>;
+    result: { active: boolean; saveId: string; character: string; worldId: string; worldName: string; persona: string };
+  };
+  'run.settings.update': {
+    params: { worldId?: string; worldName?: string; persona?: string };
+    result: { worldId: string; worldName: string; persona: string };
   };
   'nav.open': {
     params: { route: string };

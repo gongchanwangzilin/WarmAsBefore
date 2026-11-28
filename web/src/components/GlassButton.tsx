@@ -16,6 +16,8 @@ type Props = {
   title?: string;
 };
 
+const INERT_HINT = '这一项还没接到后端，先不可用';
+
 /** 玻璃按钮（源码里的 GlassButton / BtnGhost）：底、环、光都来自材质，尺寸只有三档。 */
 export function GlassButton({
   children,
@@ -28,6 +30,9 @@ export function GlassButton({
   title,
 }: Props) {
   const press = usePress<HTMLButtonElement>();
+  // 没有 onClick 的钮就是「还没接到后端」：不给它可点的样子，也不让它假装按过。
+  // 以前这些钮照样有悬停与按下反馈，点了什么都不发生 —— 用户只会以为软件坏了。
+  const inert = !onClick && !disabled && !busy;
 
   return (
     <Glass
@@ -39,10 +44,11 @@ export function GlassButton({
       elementRef={press.ref as unknown as React.RefObject<HTMLElement | null>}
       aria-label={ariaLabel}
       aria-busy={busy || undefined}
-      title={title}
-      disabled={disabled || busy}
+      title={title ?? (inert ? INERT_HINT : undefined)}
+      disabled={disabled || busy || inert}
+      aria-disabled={inert || undefined}
       // 禁用态压暗、指针不给「可以点」：.gbtn 本身一直是 cursor:pointer
-      style={disabled || busy ? { opacity: busy ? 0.6 : 0.45, cursor: 'default' } : undefined}
+      style={disabled || busy || inert ? { opacity: busy ? 0.6 : 0.45, cursor: 'default' } : undefined}
       onPointerDown={press.down}
       onPointerUp={press.up}
       onPointerLeave={press.up}

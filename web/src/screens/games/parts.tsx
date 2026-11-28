@@ -194,7 +194,12 @@ export function FormRow({
  */
 export function Inert({ children }: { children: ReactNode }) {
   return (
-    <span inert aria-disabled="true" style={{ display: 'inline-grid', opacity: 0.45 }}>
+    <span
+      inert
+      aria-disabled="true"
+      title="这一项还没接到本地写入，先不可用"
+      style={{ display: 'inline-grid', opacity: 0.45 }}
+    >
       {children}
     </span>
   );

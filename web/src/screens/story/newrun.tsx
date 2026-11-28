@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Card, Field, PageHeader, Row, Sep, TextBtn } from '../../components/kit';
+import { Card, Field, PageHeader, Row, Select, Sep, TextBtn } from '../../components/kit';
 import { PageShell } from '../../components/PageShell';
 import { SignalButton } from '../../components/SignalButton';
 import type { ScreenProps } from '../types';
@@ -9,12 +9,135 @@ const STEP_NAMES = ['世界', '人设', '细则', '开始'];
 
 type WorldRow = { id: string; title: string; description: string; characters: number };
 
+/** 新开一局与本局设定是同一张页面的两种模式（原生端也是这一个页）。 */
+
 /**
- * 新开一局 / 本局设定：NewRunPage.xaml 的 ① 世界 ② 人设 ③ 细则 ④ 回顾。
+ * 本局设定（菜单 → 本局设定）：只改两样真的能改的东西 —— 这一局绑的世界、用户人设。
+ * 读的是正在跑的这份状态（run.settings.get），写回走 run.settings.update：
+ * 宿主会重新整理一次人设记忆并落盘，没写进盘就把那句话原样留在页上。
+ */
+function EditRun({ bridge, back }: { bridge: ScreenProps['bridge']; back: ScreenProps['back'] }) {
+  const [worldId, setWorldId] = useState('');
+  const [persona, setPersona] = useState('');
+  const [worlds, setWorlds] = useState<WorldRow[]>([]);
+  const [state, setState] = useState<'loading' | 'ready' | 'absent' | 'error'>('loading');
+  const [status, setStatus] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void bridge
+      .request('run.settings.get', {})
+      .then((run) => {
+        if (!alive) return;
+        if (!run.active) {
+          setState('absent');
+          return;
+        }
+        setWorldId(run.worldId);
+        setPersona(run.persona);
+        setState('ready');
+      })
+      .catch((cause) => {
+        if (!alive) return;
+        setStatus(cause instanceof Error ? cause.message : '这一局的设定没有读出来。');
+        setState('error');
+      });
+    void bridge
+      .request('worldbook.list', {})
+      .then(({ worlds: rows }) => {
+        if (!alive) return;
+        setWorlds(rows.map((row) => ({ id: row.id, title: row.title, description: row.description, characters: row.characters })));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [bridge]);
+
+  const save = async () => {
+    if (saving || state !== 'ready') return;
+    setSaving(true);
+    setStatus('');
+    const world = worlds.find((row) => row.id === worldId) ?? null;
+    try {
+      await bridge.request('run.settings.update', {
+        worldId: world?.id ?? '',
+        worldName: world?.title ?? '',
+        persona: persona.trim(),
+      });
+      setStatus('已保存');
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '这一次没有存进去。');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <PageShell>
+      <PageHeader title="本局设定" onBack={back} />
+      <div className="screen" style={{ maxWidth: 880 }}>
+        {state === 'loading' ? <Note>正在读这一局的设定…</Note> : null}
+
+        {state === 'absent' ? (
+          <Card title="还没有进入任何一局" note="先回标题页继续或开一局，再来改本局设定。">
+            <div />
+          </Card>
+        ) : null}
+
+        {state === 'error' ? <Note warn>{status}</Note> : null}
+
+        {state === 'ready' ? (
+          <>
+            <Card title="这一局的世界" note="换绑世界会改地图与地点来源；已经生成的记忆不会被删掉。">
+              <Select
+                label="世界书"
+                value={worldId}
+                options={[
+                  { value: '', label: '不绑定 · 普通酒馆' },
+                  ...worlds.map((row) => ({ value: row.id, label: row.title })),
+                ]}
+                onChange={setWorldId}
+              />
+              <Sep />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <Field
+                  label="你的人设"
+                  value={persona}
+                  onChange={setPersona}
+                  multiline
+                  placeholder="你在这个世界里是谁、和 TA 什么关系。留空也可以。"
+                />
+                <span className="cap">{persona.trim().length === 0 ? '留空也可以' : `${persona.trim().length} 字`}</span>
+              </div>
+            </Card>
+
+            {status ? <Note warn={status !== '已保存'}>{status}</Note> : null}
+
+            <Actions>
+              <SignalButton busy={saving} onClick={() => void save()}>
+                {saving ? '保存中…' : '保存本局设定'}
+              </SignalButton>
+            </Actions>
+          </>
+        ) : null}
+      </div>
+    </PageShell>
+  );
+}
+
+export function Newrun(props: ScreenProps) {
+  const editing = (props.query.get('edit') ?? '') === '1';
+  return editing ? <EditRun bridge={props.bridge} back={props.back} /> : <NewRunWizard {...props} />;
+}
+
+/**
+ * 新开一局：NewRunPage.xaml 的 ① 世界 ② 人设 ③ 细则 ④ 回顾。
  * 世界列表读 worldbook.list，主角名与 id 读 characters.list；「开始这一局」真的走 save.new，
  * 落盘成功才跳主界面，失败就把宿主那句话上屏。
  */
-export function Newrun({ bridge, query, navigate, back }: ScreenProps) {
+function NewRunWizard({ bridge, query, navigate, back }: ScreenProps) {
   const [step, setStep] = useState(0);
   const [persona, setPersona] = useState('');
   const [worldId, setWorldId] = useState('');

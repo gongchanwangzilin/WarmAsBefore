@@ -1,5 +1,5 @@
 import { lazy, type ComponentType } from 'react';
-import { GROUP_LOADERS, ROUTE_GROUP } from './manifest';
+import { GROUP_LOADERS, ROUTE_GROUP, type GroupName } from './manifest';
 import type { Screen, ScreenProps } from './types';
 
 /**
@@ -35,4 +35,18 @@ export function screenFor(id: string): Screen | null {
 export function prefetchGroup(id: string): void {
   const group = ROUTE_GROUP[id];
   if (group) void GROUP_LOADERS[group]();
+}
+
+/**
+ * 首屏画完之后的空闲预取：只热「从标题页第一下就会点到」的四组
+ * （主界面、存档、设置分类、角色库）。不一次把九组全拉下来 ——
+ * 那会把拆包的意义抵消掉，也让低配机在启动阶段多解析几百 KB。
+ * 每一组预取失败无所谓：真点到时还会按原路再加载一次。
+ */
+const FIRST_CLICKS: GroupName[] = ['main', 'save-chat', 'section', 'character'];
+
+export function prefetchFirstClicks(): void {
+  for (const group of FIRST_CLICKS) {
+    void GROUP_LOADERS[group]().catch(() => undefined);
+  }
 }

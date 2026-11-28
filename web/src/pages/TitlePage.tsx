@@ -34,6 +34,17 @@ export function TitlePage({ bridge, onNavigate }: Props) {
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState('');
 
+  /** 页脚的「退出游戏」：真的问宿主退不退；退不掉就把原因留在页上，不假装退过。 */
+  const quit = useCallback(async () => {
+    setHint('');
+    try {
+      const result = await bridge.request('app.quit', {});
+      if (!result.quitting) setHint('这一版里没有可退的进程：关掉窗口就是退出。');
+    } catch (cause) {
+      setHint(cause instanceof Error ? cause.message : '这一次没有退出去。');
+    }
+  }, [bridge]);
+
   /**
    * 主行动：有上次的存档就真的把它载进当前局（save.load，和存档页那颗「读取」同一条路），
    * 载进来了才进主界面；没读出来就把宿主那句话留在这一页上，不跳。
@@ -104,8 +115,12 @@ export function TitlePage({ bridge, onNavigate }: Props) {
                 <p className="foot__name">✦ 同住体验</p>
                 <p className="foot__desc">每天有 TA 的陪伴，聊天、生活、小游戏，温暖如初。</p>
                 <div className="foot__btns">
-                  <GlassButton size="sm">桌宠设置</GlassButton>
-                  <GlassButton size="sm">退出游戏</GlassButton>
+                  <GlassButton size="sm" onClick={() => onNavigate('/petsettings')}>
+                    桌宠设置
+                  </GlassButton>
+                  <GlassButton size="sm" onClick={() => void quit()}>
+                    退出游戏
+                  </GlassButton>
                 </div>
               </div>
             </div>

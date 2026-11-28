@@ -267,7 +267,7 @@
 .mg__left-empty {
   font-size: var(--w-size-caption);
   color: var(--w-ink-muted);
-  line-height: 1.6;
+  line-height: var(--w-lh-small);
 }
 .mg__footer-btn {
   height: 32px;
@@ -533,7 +533,7 @@
   align-items: center;
   font-size: var(--w-size-small);
   color: var(--w-ink-body);
-  line-height: 1.55;
+  line-height: var(--w-lh-body);
   overflow: hidden;
 }
 .mg__gal-history--empty {
@@ -653,7 +653,7 @@
   padding: 8px 12px;
   font-size: var(--w-size-small);
   color: var(--w-ink-body);
-  line-height: 1.55;
+  line-height: var(--w-lh-body);
   border-radius: 14px;
   background: var(--w-tint-button);
   align-self: flex-start;
@@ -671,7 +671,7 @@
 .mg__chat-empty {
   font-size: var(--w-size-caption);
   color: var(--w-ink-muted);
-  line-height: 1.6;
+  line-height: var(--w-lh-small);
   padding: 8px 2px;
 }
 /* 输入条下面那句实话：这句没送出去 / 为什么。 */
@@ -680,7 +680,7 @@
   padding: 4px 2px 6px;
   font-size: var(--w-size-caption);
   color: var(--w-signal);
-  line-height: 1.5;
+  line-height: var(--w-lh-caption);
 }
 
 /* ── 覆盖层：菜单 / 组件面板 / 礼物箱 / 未标定 ── */
@@ -741,7 +741,7 @@
 .mg__dlg-note {
   font-size: var(--w-size-caption);
   color: var(--w-ink-muted);
-  line-height: 1.55;
+  line-height: var(--w-lh-body);
   margin-top: 2px;
 }
 .mg__menu-title {
@@ -875,7 +875,7 @@
 .mg__wrow-desc {
   font-size: var(--w-size-caption);
   color: var(--w-ink-muted);
-  line-height: 1.5;
+  line-height: var(--w-lh-caption);
 }
 .mg__wrow-acts {
   display: flex;
@@ -943,7 +943,7 @@
 .mg__calib-body {
   font-size: var(--w-size-small);
   color: var(--w-ink-muted);
-  line-height: 1.6;
+  line-height: var(--w-lh-small);
 }
 .mg__banner {
   position: absolute;
@@ -1479,7 +1479,7 @@
 /* 四字名（国际象棋 / 中国象棋）在 44 的方块里一行塞不下：折成 2 + 2，不缩字号。 */
 .pn__glyph[data-len='4'] {
   max-width: 3.4ch;
-  line-height: 1.12;
+  line-height: var(--w-lh-display);
   word-break: break-all;
 }
 
@@ -1680,7 +1680,7 @@
   font-size: var(--w-size-display);
   font-weight: 600;
   color: var(--w-ink-display);
-  line-height: 1.35;
+  line-height: var(--w-lh-subhead);
 }
 .msu__sub {
   margin: 0;
@@ -1754,7 +1754,7 @@
   margin: 0;
   font-size: var(--w-size-caption);
   color: var(--w-ink-faint);
-  line-height: 1.6;
+  line-height: var(--w-lh-small);
 }
 .msu__hint--warn {
   color: var(--w-signal);
@@ -1792,7 +1792,7 @@
 .msu__teach > span:last-child > span {
   font-size: var(--w-size-caption);
   color: var(--w-ink-muted);
-  line-height: 1.6;
+  line-height: var(--w-lh-small);
 }
 .msu__jump {
   align-self: flex-start;

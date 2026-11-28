@@ -45,6 +45,40 @@ export function Save({ bridge, navigate, back }: ScreenProps) {
   // 存档图标：按角色名对上花名册里的头像；没有头像就退回首字方块。
   const [avatars, setAvatars] = useState<Record<string, string>>({});
 
+  /** 导入一个资料包：宿主弹系统选择框，按内容判断是角色 / 存档 / 插件 / 素材。 */
+  const importPack = async () => {
+    if (busyId) return;
+    setBusyId('import');
+    setNote('');
+    try {
+      const result = await bridge.request('import.zip', {});
+      if (result.cancelled) return;
+      const head = result.kind ? result.kind + '：' : '';
+      setNote(result.ok ? head + (result.message || '已导入') : result.message || '没有导进来。');
+      setTicket((n) => n + 1);
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : '这一次没有导进来。');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  /** 备份全部：宿主弹目录选择框，把存档整份复制过去。 */
+  const backupAll = async () => {
+    if (busyId) return;
+    setBusyId('backup');
+    setNote('');
+    try {
+      const result = await bridge.request('save.backup', {});
+      if (result.cancelled) return;
+      setNote(result.message || '已备份 ' + result.count + ' 份');
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : '这一次没有备份成。');
+    } finally {
+      setBusyId('');
+    }
+  };
+
   // 真的存档表：SaveManager.List() 那一份。写盘后宿主推 data.changed，这里跟着重读。
   useEffect(() => {
     let dropped = false;
@@ -241,14 +275,14 @@ export function Save({ bridge, navigate, back }: ScreenProps) {
           <GlassButton size="lg" className="sc-wide" onClick={() => navigate('/select')}>
             新建存档
           </GlassButton>
-          {/* 导入 / 备份要落盘，桥里没有这两个 method：停在禁用态，不做假成功。 */}
+          {/* 导入走宿主的资料包导入（按内容判断种类），备份走 SaveManager.Backup；两边都没有就如实说。 */}
           <div className="sc-bottom__pair">
-            <span className="sc-off" aria-disabled="true">
-              <GlassButton size="md">导入存档</GlassButton>
-            </span>
-            <span className="sc-off" aria-disabled="true">
-              <GlassButton size="md">备份全部</GlassButton>
-            </span>
+            <GlassButton size="md" busy={busyId === 'import'} onClick={() => void importPack()}>
+              导入存档
+            </GlassButton>
+            <GlassButton size="md" busy={busyId === 'backup'} onClick={() => void backupAll()}>
+              备份全部
+            </GlassButton>
           </div>
         </div>
       </div>

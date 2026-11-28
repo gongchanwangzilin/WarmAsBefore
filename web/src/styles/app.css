@@ -565,25 +565,6 @@ ol {
 
 /* ── 控件 ─────────────────────────────────────────────── */
 
-.picker {
-  width: 192px;
-  height: 32px;
-  padding: 0 var(--w-step-2);
-  border: 1px solid var(--w-hairline);
-  border-radius: var(--w-radius-button);
-  background: var(--w-tint-button);
-  font: inherit;
-  font-size: var(--w-size-small);
-  line-height: var(--w-lh-small);
-  color: var(--w-ramp-2);
-  cursor: pointer;
-}
-
-.picker option {
-  background: var(--w-bg);
-  color: var(--w-ink-body);
-}
-
 .swatches {
   display: flex;
   flex-wrap: wrap;
@@ -1796,4 +1777,28 @@ img {
 .menu__num,
 .state__detail {
   font-variant-numeric: tabular-nums;
+}
+
+/* ── 触屏落点 ───────────────────────────────────────────────
+   手机上一个 46×27 的开关、一条 25 高的返回、一颗 28 高的文字钮，
+   视觉上没问题，手指落下去却常常差一格。这里只把**热区**撑到 44：
+   开关用伪元素向外扩，不改变轨道本身的尺寸；返回与文字钮给最小高度。
+   桌面（pointer: fine）完全不受影响。 */
+@media (pointer: coarse) {
+  .switch::after {
+    content: '';
+    position: absolute;
+    inset: -9px -3px;
+  }
+
+  .hd__back,
+  .textbtn,
+  .k-textbtn,
+  .qw-top__act {
+    min-height: 44px;
+  }
+
+  .menu__row {
+    min-height: 48px;
+  }
 }

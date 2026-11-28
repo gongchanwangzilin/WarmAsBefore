@@ -6,6 +6,7 @@ import { GlassButton } from '../../components/GlassButton';
 import { GlassSlider } from '../../components/GlassSlider';
 import { GlassSwitch } from '../../components/GlassSwitch';
 import { PageShell } from '../../components/PageShell';
+import { PresetCard } from '../../components/PresetCard';
 import { SignalButton } from '../../components/SignalButton';
 import { SettingCard, SettingRow, SettingBlock, Sep } from '../../components/SettingCard';
 import { Card, Chip, Empty, Field, PageHeader, Select } from '../../components/kit';
@@ -390,7 +391,12 @@ function RowHead({ children }: { children: ReactNode }) {
 /** 源码里有、Web 端没有对应桥方法的那颗钮：画成禁用态，不假装成功。 */
 function Inert({ children }: { children: ReactNode }) {
   return (
-    <span inert aria-disabled="true" style={{ display: 'inline-grid', opacity: 0.45 }}>
+    <span
+      inert
+      aria-disabled="true"
+      title="这一项还没接到本地写入，先不可用"
+      style={{ display: 'inline-grid', opacity: 0.45 }}
+    >
       {children}
     </span>
   );
@@ -433,9 +439,9 @@ export function SettingsSection({ bridge, query, back, navigate }: ScreenProps) 
   ) : section.key === 'life' ? (
     <LifeSection writer={writer} />
   ) : section.key === 'data' ? (
-    <DataSection navigate={navigate} />
+    <DataSection bridge={bridge} navigate={navigate} />
   ) : (
-    <AdvancedSection />
+    <AdvancedSection bridge={bridge} />
   );
 
   return (
@@ -448,11 +454,14 @@ export function SettingsSection({ bridge, query, back, navigate }: ScreenProps) 
       <main className="section">
         <div className="section__body">
           <WriteStatus writer={writer} />
-          <p className="cap">
-            这一页只有接到写回通道的项会真存下来：声音与文字速度、AI 超时与思考档、记忆天数、自动存档、
-            界面方向 / 聊天风格 / 难度、桌宠与显卡偏好、QQ 与微信与 MCP 接入、通知与天气城市、语言。
-            其余开关与钮改了只在本页生效，重开就回默认；顶上的「已保存」只在真的写进盘之后才出现。
-          </p>
+          <details className="cap cap--note">
+            <summary>哪些设置会真正存下来</summary>
+            <p>
+              声音与文字速度、AI 超时与思考档、记忆天数、自动存档、界面方向 / 聊天风格 / 难度、
+              桌宠与显卡偏好、QQ 与微信与 MCP 接入、通知与天气城市、语言 —— 这些写进本地。
+              其余开关改了只在本页生效，重开回默认；顶部「已保存」只在真的写进盘之后才出现。
+            </p>
+          </details>
           {body}
         </div>
       </main>
@@ -460,7 +469,7 @@ export function SettingsSection({ bridge, query, back, navigate }: ScreenProps) 
   );
 }
 
-/* ── 外观与主题：Card02 + Card03（与 pages/AppearancePage.tsx 同一份文案） ── */
+/* ── 外观与主题：Card01 配色预设 + Card02 玻璃效果 + Card03 背景 ── */
 
 function AppearanceSection({ bridge }: { bridge: ScreenProps['bridge'] }) {
   const store = useAppearance(bridge);
@@ -498,6 +507,8 @@ function AppearanceSection({ bridge }: { bridge: ScreenProps['bridge'] }) {
 
   return (
     <>
+      <PresetCard bridge={bridge} />
+
       <SettingCard title="玻璃效果">
         <SettingRow
           title="轻量模式（关阴影，低配更流畅）"
@@ -3165,7 +3176,7 @@ function LifeSection({ writer }: { writer: SettingsWriter }) {
 
 /* ── 数据与素材：Card18 + Card26 + Card19 + Card21 + Card22 ── */
 
-function DataSection({ navigate }: { navigate: ScreenProps['navigate'] }) {
+function DataSection({ bridge, navigate }: { bridge: ScreenProps['bridge']; navigate: ScreenProps['navigate'] }) {
   const [includeSecrets, setIncludeSecrets] = useBool(false);
 
   const [cloud, setCloud] = useBool(false);
@@ -3174,6 +3185,56 @@ function DataSection({ navigate }: { navigate: ScreenProps['navigate'] }) {
   const [cloudDevice, setCloudDevice] = useStr('');
   const [cloudAuto, setCloudAuto] = useBool(true);
   const [cloudReconcile, setCloudReconcile] = useBool(true);
+  const [dataBusy, setDataBusy] = useState('');
+  const [dataNote, setDataNote] = useState('');
+  const [cloudNote, setCloudNote] = useState('');
+
+  /** 让宿主弹系统选择框，选一个 .zip 资料包按内容导入。 */
+  const importPack = async () => {
+    if (dataBusy) return;
+    setDataBusy('import');
+    setDataNote('');
+    try {
+      const result = await bridge.request('import.zip', {});
+      if (result.cancelled) return;
+      const head = result.kind ? result.kind + '：' : '';
+      setDataNote(result.ok ? head + (result.message || '已导入') : result.message || '没有导进来。');
+    } catch (cause) {
+      setDataNote(cause instanceof Error ? cause.message : '这一次没有导进来。');
+    } finally {
+      setDataBusy('');
+    }
+  };
+
+  /** 立即同步：宿主做一次双向同步，把人话状态原样上屏。 */
+  const syncNow = async () => {
+    if (dataBusy) return;
+    setDataBusy('sync');
+    setCloudNote('');
+    try {
+      const result = await bridge.request('cloud.sync', {});
+      setCloudNote(result.ok ? '' : result.message);
+    } catch (cause) {
+      setCloudNote(cause instanceof Error ? cause.message : '这一次没有同步。');
+    } finally {
+      setDataBusy('');
+    }
+  };
+
+  /** 测试连接：读一次远端清单，成功说明仓库与令牌都能用。 */
+  const testCloud = async () => {
+    if (dataBusy) return;
+    setDataBusy('test');
+    setCloudNote('');
+    try {
+      const result = await bridge.request('cloud.list', {});
+      setCloudNote(result.ok ? '' : result.message);
+    } catch (cause) {
+      setCloudNote(cause instanceof Error ? cause.message : '连不上仓库。');
+    } finally {
+      setDataBusy('');
+    }
+  };
 
   const [beta, setBeta] = useBool(false);
 
@@ -3187,10 +3248,9 @@ function DataSection({ navigate }: { navigate: ScreenProps['navigate'] }) {
           <Inert>
             <SignalButton>导出数据包</SignalButton>
           </Inert>
-          <Inert>
-            <Btn>导入数据包</Btn>
-          </Inert>
+          <Btn onClick={() => void importPack()}>导入数据包</Btn>
         </div>
+        {dataNote ? <p className="cap cap--warn">{dataNote}</p> : null}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--w-space-2)' }}>
           <span className="cap">包含 API 密钥与机器人密钥</span>
           <Sw label="包含 API 密钥与机器人密钥" checked={includeSecrets} onChange={setIncludeSecrets} />
@@ -3235,13 +3295,14 @@ function DataSection({ navigate }: { navigate: ScreenProps['navigate'] }) {
         />
         <Sep />
         <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 'var(--w-space-2)', padding: '13px 0' }}>
-          <Inert>
-            <SignalButton>立即同步</SignalButton>
-          </Inert>
-          <Inert>
-            <Btn>测试连接</Btn>
-          </Inert>
+          <SignalButton busy={dataBusy === 'sync'} onClick={() => void syncNow()}>
+            立即同步
+          </SignalButton>
+          <Btn onClick={() => void testCloud()}>
+            测试连接
+          </Btn>
         </div>
+        {cloudNote ? <p className="cap cap--warn">{cloudNote}</p> : null}
         <p className="cap">
           令牌只保存在这台设备的设置里，settings.json 不会上传；仓库里只有存档与数据文件，立绘/背景等图片素材不上传。
         </p>
@@ -3294,8 +3355,20 @@ function DataSection({ navigate }: { navigate: ScreenProps['navigate'] }) {
 
 /* ── 其他与开发者：Card23 + Card24 ───────────────────── */
 
-function AdvancedSection() {
+function AdvancedSection({ bridge }: { bridge: ScreenProps['bridge'] }) {
   const [taps, setTaps] = useState(0);
+  const [note, setNote] = useState('');
+  /** 外链交给系统浏览器；打不开就把原因留在这一页上，不假装点过了。 */
+  const openUrl = async (url: string) => {
+    setNote('');
+    try {
+      const result = await bridge.request('app.openUrl', { url });
+      if (!result.opened) setNote('没有找到可用的浏览器来打开这个地址。');
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : '这个地址没有打开。');
+    }
+  };
+
 
   return (
     <>
@@ -3304,13 +3377,12 @@ function AdvancedSection() {
           如果您喜欢这个项目，欢迎赞助作者支持 continued development
         </p>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--w-space-3)' }}>
-          <Inert>
-            <SignalButton>爱发电赞助</SignalButton>
-          </Inert>
-          <Inert>
-            <Btn>B站主页</Btn>
-          </Inert>
+          <SignalButton onClick={() => void openUrl('https://ifdian.net/a/jqyhxkxt1145141026')}>
+            爱发电赞助
+          </SignalButton>
+          <Btn onClick={() => void openUrl('https://space.bilibili.com/3546745275419060')}>B站主页</Btn>
         </div>
+        {note ? <p className="cap cap--warn">{note}</p> : null}
       </SettingCard>
 
       <SettingCard title="开发者展示模式">

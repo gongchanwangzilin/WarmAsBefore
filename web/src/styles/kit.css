@@ -130,6 +130,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* 窄屏上页副标题换行，不截断：手机上没有悬停可以看全，一句被剪掉一半
+   等于这一页的说明不存在（宽屏仍是一行省略）。 */
+@media (max-width: 640px) {
+  .hd__sub {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+}
 /* 标签轨：页眉下面那条「编号 + 标签 + 发丝线 + 刻度」。
    它是这套语言里唯一的导航性标记 —— 页面在体系里的位置，用一条蚀刻线说出来。
    编号按层级给（根页 01、子页 02），标签吃页面自己的眉标，不新造字。 */
@@ -479,6 +491,36 @@
   color: var(--w-ramp-4);
   max-width: 46ch;
 }
+/* 「哪些设置会存下来」这类说明：默认收成一行，点开才铺开 —— 页面开头先让人看到控件。 */
+.cap--note {
+  margin: 0 0 var(--w-step-3);
+}
+
+.cap--note > summary {
+  cursor: pointer;
+  list-style: none;
+  width: fit-content;
+}
+
+.cap--note > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cap--note > summary::before {
+  content: '›';
+  display: inline-block;
+  width: 1.2ch;
+}
+
+.cap--note[open] > summary::before {
+  content: '⌄';
+}
+
+.cap--note > p {
+  margin: var(--w-step-1) 0 0;
+  max-width: 68ch;
+}
+
 .k-empty__hint {
   font-size: var(--w-size-caption);
   line-height: var(--w-lh-caption);
@@ -528,28 +570,6 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-}
-.k-select select {
-  appearance: none;
-  padding: 7px 30px 7px 12px;
-  border-radius: var(--w-radius-button);
-  border: 1px solid var(--w-hairline);
-  background: var(--w-surface-tint);
-  color: var(--w-ink-body);
-  font: inherit;
-  font-size: var(--w-size-small);
-  line-height: var(--w-lh-small);
-  cursor: pointer;
-}
-.k-select i {
-  position: absolute;
-  right: 12px;
-  width: 0;
-  height: 0;
-  border-left: 4px solid transparent;
-  border-right: 4px solid transparent;
-  border-top: 5px solid var(--w-ink-muted);
-  pointer-events: none;
 }
 
 /* 页面主体：所有页共用一根栅格线（--w-rail）。

@@ -67,10 +67,23 @@ export function Save({ bridge, query, navigate, back }: ScreenProps) { ... }
 - 源码里 `Width > 900` 的双栏、`Width <= 720` 的单列，直接用 `Grid2` 与 CSS 断点表达，不必复刻测量代码。
 - 手机端（窄屏）可以重排成单列、按钮全宽，但**不得删内容**。
 
-## 六、自检
+## 六、按钮只有两种状态
+
+一滴「能点」的钮只有两种写法，没有第三种：
+
+1. **有真动作**：`onClick` 走到 `bridge.request(...)` 或 `navigate(...)`，成功与否都用宿主回的原话上屏；
+   不许出现「点了什么都不发生」的钮。
+2. **没有后端**：不写 `onClick`（`GlassButton` / `SignalButton` 会自动画成禁用态并给说明），
+   或者显式 `disabled` + 一句为什么。**不许**用本地假状态演一遍成功。
+
+新增能力时，桥方法先加在 `Services/Web/WebBridge.cs` 的白名单与 `bridge/protocol.ts` 里，
+再接到页面；三处（C# / protocol / mock）缺一处，`npm run check` 与 tsc 都会拦住。
+
+## 七、自检
 
 ```bash
-cd web && npx tsc --noEmit
+cd web && npm run check
 ```
 
-必须 0 错误。页面写完后在 `index.tsx` 里注册，缺注册等于没写。
+`check` = 结构守卫（路由 ↔ 懒加载清单 ↔ 组入口、`navigate('/x')` 目标、同名路由注册、PageShell 不许再包 `.page`）
++ `tsc --noEmit`，两项都必须 0 错误。页面写完后在 `index.tsx` 里注册，缺注册等于没写。

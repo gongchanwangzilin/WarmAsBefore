@@ -56,6 +56,12 @@ public sealed class WebBridge
     private readonly BackgroundService _background;
     /// <summary>语音：识别走这台设备已有的引擎与麦克风（与主界面语音按钮同一条路），朗读同理。</summary>
     private readonly SpeechService _speech;
+    /// <summary>商店「美了么」：目录、钱包、购买/送礼/使用、AI 上新、仓库同步都在它里面。</summary>
+    private readonly Modules.Market.ShopService _shop;
+    /// <summary>云存档：列远端、立即同步、取回某一份（合并前留底由它自己负责）。</summary>
+    private readonly Services.CloudSync.CloudSyncService _cloud;
+    /// <summary>资料包导入：按内容判断是角色 / 存档 / 插件 / 素材，再各走各的通道。</summary>
+    private readonly Modules.DataPack.SmartImporter _import;
 
     /// <summary>一次 <c>voice.listen</c> 的取消令牌：<c>voice.cancel</c> 与它接的正是引擎自己的 StopListening。</summary>
     private CancellationTokenSource? _voiceCts;
@@ -95,7 +101,9 @@ public sealed class WebBridge
         GameEngine engine, Modules.AiChat.ChatEngine chat, Modules.RealChat.OfficialChatBridge official,
         PhoneMessageService phone, WeChatService wechat, StickerLibrary stickers,
         Modules.Tools.ToolManager tools, Modules.MinecraftBridge.MaidBridgeService maid,
-        PersonaMemoryService persona, BackgroundService background, SpeechService speech) : this()
+        PersonaMemoryService persona, BackgroundService background, SpeechService speech,
+        Modules.Market.ShopService shop, Services.CloudSync.CloudSyncService cloud,
+        Modules.DataPack.SmartImporter import) : this()
     {
         _settings = settings;
         _saves = saves;
@@ -117,6 +125,9 @@ public sealed class WebBridge
         _persona = persona;
         _background = background;
         _speech = speech;
+        _shop = shop;
+        _cloud = cloud;
+        _import = import;
 
         // 天气轮询改的是背景服务里的场景：它一变，整份外观就重新推一次，
         // 前端天气层（web/src/lib/atmosphere.ts）据此换雨/雪/尘，不用自己猜。
@@ -301,6 +312,22 @@ public sealed class WebBridge
         "showcases.list" => await ShowcasesListAsync(),
         "novels.list" => await NovelsListAsync(),
         "app.info" => AppInfoJson(),
+        "pet.sfx" => PetSfx(p),
+        "shop.catalog" => await ShopCatalogAsync(),
+        "shop.buy" => await ShopActionAsync(p, "buy"),
+        "shop.gift" => await ShopActionAsync(p, "gift"),
+        "shop.use" => await ShopActionAsync(p, "use"),
+        "shop.generate" => await ShopGenerateAsync(p),
+        "shop.sync" => await ShopSyncAsync(p),
+        "cloud.list" => await CloudListAsync(),
+        "cloud.sync" => await CloudSyncNowAsync(),
+        "import.zip" => await ImportZipAsync(),
+        "save.backup" => await SaveBackupAsync(),
+        "app.openUrl" => await AppOpenUrlAsync(p),
+        "cloud.pull" => await CloudPullAsync(p),
+        "run.settings.get" => RunSettingsGet(),
+        "run.settings.update" => await RunSettingsUpdateAsync(p),
+        "app.quit" => AppQuit(),
         "voice.status" => VoiceStatusOf(),
         "voice.listen" => await VoiceListenAsync(p),
         "voice.cancel" => VoiceCancel(),
@@ -1118,6 +1145,26 @@ public sealed class WebBridge
     }
 
     /// <summary><c>window.close</c>：窗里的页面自己要收起时用（手机页的「返回」）。主窗不关。</summary>
+    /// <summary>
+    /// 退出整个应用（标题页那颗「退出游戏」）。
+    /// 只在真的能退时回 quitting=true；退不掉时前端把那句话留在页面上，不假装退过。
+    /// </summary>
+    private object AppQuit()
+    {
+        try
+        {
+            var app = Application.Current;
+            if (app is null) return new { quitting = false };
+            MainThread.BeginInvokeOnMainThread(() => app.Quit());
+            return new { quitting = true };
+        }
+        catch (Exception ex)
+        {
+            App.WriteLog("WebBridge.AppQuit -> " + ex.Message);
+            return new { quitting = false };
+        }
+    }
+
     private object WindowClose()
     {
         try
@@ -1127,6 +1174,219 @@ public sealed class WebBridge
         }
         catch (Exception ex) { App.WriteLog("WebBridge.WindowClose -> " + ex.Message); }
         return new { closed = true };
+    }
+
+    /// <summary>
+    /// <c>pet.sfx</c>：试听桌宠音效（设置 → 桌宠 → 声音里的三颗「试听」）。
+    /// 走的是桌宠自己那条播放通道（PetService.PlayPetSfx），音量与素材解析与真机一致。
+    /// </summary>
+    private object PetSfx(JsonElement p)
+    {
+        var category = OptionalText(p, "category").Trim();
+        if (category.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "pet.sfx 需要 {category}：tap / typing / purr。");
+        Services.PetService.PlayPetSfx(category);
+        return new { played = true, category };
+    }
+
+    // ==================== 通用：打开链接 / 导入资料包 / 备份存档 ====================
+
+    /// <summary><c>app.openUrl</c>：用系统浏览器打开一条 http(s) 链接（赞助页、主页这类外链）。</summary>
+    private async Task<object?> AppOpenUrlAsync(JsonElement p)
+    {
+        var url = OptionalText(p, "url").Trim();
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            throw new WebBridgeException("E_BAD_PARAMS", "app.openUrl 只接受 http(s) 地址。");
+        var opened = await Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(uri);
+        return new { opened };
+    }
+
+    /// <summary>
+    /// <c>import.zip</c>：选一个资料包（角色 / 存档 / 插件 / 素材），交给 SmartImporter 按内容判断种类。
+    /// 取消选择不是失败：cancelled=true，页面不必弹错误。
+    /// </summary>
+    private async Task<object?> ImportZipAsync()
+    {
+        var picked = await Microsoft.Maui.Storage.FilePicker.Default.PickAsync(
+            new Microsoft.Maui.Storage.PickOptions { PickerTitle = "选一个 .zip 资料包" });
+        if (picked is null) return new { ok = false, cancelled = true, kind = "", message = "" };
+        if (!picked.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            throw new WebBridgeException("E_BAD_PARAMS", "资料包必须是 .zip 文件。");
+
+        var result = await _import.ImportAsync(picked.FullPath);
+        Emit("data.changed", new { what = "saves" });
+        return new { ok = result.Ok, cancelled = false, kind = result.KindName, message = result.Message };
+    }
+
+    /// <summary><c>save.backup</c>：选一个目录，把这一台机器上的存档整份备份过去。</summary>
+    private async Task<object?> SaveBackupAsync()
+    {
+        var picked = await CommunityToolkit.Maui.Storage.FolderPicker.Default.PickAsync(CancellationToken.None);
+        if (!picked.IsSuccessful || picked.Folder is null) return new { ok = false, cancelled = true, count = 0, message = "" };
+        var count = await _saves.Backup(picked.Folder.Path);
+        return new
+        {
+            ok = count > 0,
+            cancelled = false,
+            count,
+            message = count > 0 ? $"已备份 {count} 份到 {picked.Folder.Path}" : "没有可备份的存档。",
+        };
+    }
+
+    /// <summary><c>cloud.sync</c>：立刻做一次双向同步（设置 → 数据 → 云存档那颗「立即同步」）。</summary>
+    private async Task<object?> CloudSyncNowAsync()
+    {
+        var message = await _cloud.SyncNowAsync();
+        return new { ok = true, message };
+    }
+
+    // ==================== 商店（美了么） ====================
+
+    /// <summary>
+    /// <c>shop.catalog</c>：整张货架 + 钱包 + 战绩 + 已同步仓库。
+    /// 目录由服务自己补货（种子先上，1000+ 后台合并），这里只把当前这一份发出去。
+    /// </summary>
+    private async Task<object?> ShopCatalogAsync()
+    {
+        await _shop.InitializeAsync();
+        var items = _shop.Catalog.Take(600).Select(i => new
+        {
+            id = i.Id,
+            name = i.Name,
+            category = i.Category,
+            desc = i.Desc,
+            price = i.Price,
+            ticket = i.IsTicket,
+            owned = i.Owned,
+            merchant = i.Merchant,
+            emoji = i.Emoji,
+        }).ToList();
+        return new
+        {
+            coins = _shop.Coins,
+            wallet = _shop.WalletLabel,
+            record = _shop.RecordLabel,
+            syncRepo = _shop.SyncRepo,
+            items,
+        };
+    }
+
+    /// <summary><c>shop.buy / gift / use</c>：三件事都在 ShopService 里，成功与否用它回的原话。</summary>
+    private async Task<object?> ShopActionAsync(JsonElement p, string action)
+    {
+        await _shop.InitializeAsync();
+        var id = OptionalText(p, "id");
+        var item = _shop.Catalog.FirstOrDefault(x => x.Id == id)
+            ?? throw new WebBridgeException("E_BAD_PARAMS", "商店里没有这件商品：" + id);
+
+        var (ok, msg) = action switch
+        {
+            "buy" => await _shop.BuyAsync(item),
+            "gift" => await _shop.GiftAsync(item),
+            "use" => await _shop.UseAsync(item),
+            _ => (false, "不认识的商店动作：" + action),
+        };
+        Emit("data.changed", new { what = "shop" });
+        return new { ok, message = msg, coins = _shop.Coins, owned = item.Owned };
+    }
+
+    /// <summary><c>shop.generate</c>：按一句需求让 AI 上新一件商品（失败时把那句话原样回给前端）。</summary>
+    private async Task<object?> ShopGenerateAsync(JsonElement p)
+    {
+        var prompt = OptionalText(p, "prompt").Trim();
+        if (prompt.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "shop.generate 需要 {prompt}：想要什么商品。");
+        var (ok, msg) = await _shop.GenerateItemAsync(prompt);
+        return new { ok, message = msg, coins = _shop.Coins };
+    }
+
+    /// <summary><c>shop.sync</c>：从 GitHub 仓库同步商品目录（仓库内 shop/catalog.json）。</summary>
+    private async Task<object?> ShopSyncAsync(JsonElement p)
+    {
+        var repo = OptionalText(p, "repo").Trim();
+        if (repo.Length == 0) repo = _shop.SyncRepo;
+        if (repo.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "还没有配置商店仓库：先填 owner/repo。");
+        var (ok, msg) = await _shop.SyncFromGitHubAsync(repo);
+        return new { ok, message = msg, repo };
+    }
+
+    // ==================== 云存档 ====================
+
+    /// <summary><c>cloud.list</c>：远端所有设备写过的存档 + 状态说明（没开/没配也照实回）。</summary>
+    private async Task<object?> CloudListAsync()
+    {
+        var snapshot = await _cloud.ListRemoteSavesAsync();
+        return new
+        {
+            ok = snapshot.Ok,
+            message = snapshot.Message,
+            deviceName = snapshot.DeviceName,
+            lastSyncUtc = snapshot.LastSyncUtc?.ToString("o") ?? "",
+            saves = snapshot.Saves.Select(e => new
+            {
+                key = e.Key,
+                saveId = e.SaveId,
+                name = e.SaveName,
+                device = e.DeviceName,
+                savedAtUtc = e.SavedAtUtc.ToString("o"),
+                sizeBytes = e.SizeBytes,
+                currentDevice = e.IsCurrentDevice,
+                existsLocally = e.ExistsLocally,
+            }).ToList(),
+        };
+    }
+
+    /// <summary><c>cloud.pull</c>：把远端某一份取回本机（覆盖前由服务自己留底）。</summary>
+    private async Task<object?> CloudPullAsync(JsonElement p)
+    {
+        var key = OptionalText(p, "key");
+        if (key.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "cloud.pull 需要 {key}：要取回哪一份。");
+        var snapshot = await _cloud.ListRemoteSavesAsync();
+        var entry = snapshot.Saves.FirstOrDefault(e => e.Key == key)
+            ?? throw new WebBridgeException("E_REJECTED", "远端没有这一份了，先刷新列表。");
+        var result = await _cloud.DownloadSaveAsync(entry);
+        Emit("data.changed", new { what = "saves" });
+        return new { ok = result.Ok, message = result.Message };
+    }
+
+    // ==================== 本局设定 ====================
+
+    /// <summary><c>run.settings.get</c>：这一局绑的世界与用户人设（没进局时 active=false）。</summary>
+    private object RunSettingsGet() => new
+    {
+        active = !string.IsNullOrEmpty(_engine.CurrentSaveId),
+        saveId = _engine.CurrentSaveId,
+        character = _engine.ActiveCharacter?.Profile.Name ?? "",
+        worldId = _engine.State.WorldId ?? "",
+        worldName = _engine.State.WorldName ?? "",
+        persona = _engine.State.UserPersona ?? "",
+    };
+
+    /// <summary>
+    /// <c>run.settings.update</c>：改本局的世界绑定与人设 —— 与 <c>save.new</c> 写的是同一组字段，
+    /// 改完重新整理一次人设记忆并落盘；没写进盘就如实失败，不宣布已保存。
+    /// </summary>
+    private async Task<object?> RunSettingsUpdateAsync(JsonElement p)
+    {
+        if (string.IsNullOrEmpty(_engine.CurrentSaveId))
+            throw new WebBridgeException("E_REJECTED", "还没有进入任何一局，改不了本局设定。");
+
+        var worldId = OptionalText(p, "worldId");
+        var worldName = OptionalText(p, "worldName");
+        var persona = OptionalText(p, "persona");
+        var charId = _engine.State.CharacterId;
+
+        _engine.State.WorldId = worldId;
+        _engine.State.WorldName = worldName;
+        _engine.State.UserPersona = persona;
+
+        try { await _persona.InitializeAsync(_engine.State, charId); }
+        catch (Exception ex) { App.WriteLog("WebBridge.run.settings persona -> " + ex.Message); }
+
+        if (!await _saves.Commit("本局设定"))
+            throw new WebBridgeException("E_BACKEND", "本局设定没能写进磁盘：" + SaveErrorText());
+
+        Emit("data.changed", new { what = "saves" });
+        return new { worldId, worldName, persona };
     }
 
     // ==================== 真实数据：存档 / 角色 ====================

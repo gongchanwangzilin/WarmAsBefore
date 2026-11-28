@@ -424,3 +424,6 @@ render_promo_*.py
 parse_mermaid.py
 graph_data.py
 beat_sync.py
+
+# 验证构建产物（以前被误提交进仓库，497 个文件；以后一律忽略）
+binVerifyBuild*/

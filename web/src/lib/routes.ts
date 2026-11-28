@@ -111,10 +111,20 @@ export const BY_PATH = new Map<string, RouteDef>(ROUTES.map((r) => [r.path, r]))
 /**
  * 旧地址：/chat（假微信）与 /qqchat（QQ）合成 QV 之后，这两条老地址仍要能打开 ——
  * 手机桌面与外面的链接都还指着它们，所以统一落到同一个页面，不留第二套壳。
+ * /appearance 是「外观与主题」独立页并回设置分类之后留下的老地址，同样接到分类页。
  */
 const LEGACY: Record<string, string> = {
   '/chat': '/qv',
   '/qqchat': '/qv',
+  '/appearance': '/settingssection?key=appearance',
+};
+
+/** 认不出的地址不再静默落回标题页：页面上要明说「这一页不存在」，并给出回标题的路。 */
+export const NOT_FOUND: RouteDef = {
+  id: 'notfound',
+  path: '/notfound',
+  depth: 1,
+  name: '这一页不存在',
 };
 
 export const FALLBACK = ROUTES[0];
@@ -128,5 +138,12 @@ export function parsePath(raw: string): { path: string; query: URLSearchParams }
 
 export function matchRoute(raw: string): { route: RouteDef; query: URLSearchParams } {
   const { path, query } = parsePath(raw);
-  return { route: BY_PATH.get(LEGACY[path] ?? path) ?? FALLBACK, query };
+  const legacy = LEGACY[path];
+  if (legacy) {
+    const next = parsePath(legacy);
+    return { route: BY_PATH.get(next.path) ?? { ...NOT_FOUND, path }, query: next.query };
+  }
+  const hit = BY_PATH.get(path);
+  if (!hit) return { route: { ...NOT_FOUND, path }, query };
+  return { route: hit, query };
 }

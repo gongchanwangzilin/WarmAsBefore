@@ -14,10 +14,10 @@ import { startAtmosphere, type Atmosphere } from './lib/atmosphere';
 import { prefersReducedMotion } from './lib/motion';
 import { useRouter, type Route } from './lib/router';
 import { useAppearance } from './lib/useAppearance';
-import { AppearancePage } from './pages/AppearancePage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { TitlePage } from './pages/TitlePage';
-import { screenFor } from './screens/lazy';
+import { prefetchFirstClicks, screenFor } from './screens/lazy';
 import { Suspense } from 'react';
 
 type Props = {
@@ -71,7 +71,11 @@ export function App({ bridge, tokens }: Props) {
   useEffect(() => {
     // 指针光要挂 window 的 pointermove、并在注册时量一遍所有玻璃；首帧没人动鼠标，
     // 这两件事挪到首屏画完之后，可交互时间不被它占住。
-    return afterFirstPaint(startLighting);
+    return afterFirstPaint(() => {
+      startLighting();
+      // 再把「第一下就会点到」的那几组页面在空闲时热起来：点进去不再是骨架屏。
+      prefetchFirstClicks();
+    });
   }, []);
 
   // 天气层：类型与强度由宿主下发（WeatherSceneKind + 场景强度），这里只负责画。
@@ -165,8 +169,8 @@ export function App({ bridge, tokens }: Props) {
     if (frameRoute.id === 'settings') {
       return <SettingsPage bridge={bridge} onBack={goBack} onNavigate={navigate} />;
     }
-    if (frameRoute.id === 'appearance') {
-      return <AppearancePage bridge={bridge} store={appearance} onBack={goBack} />;
+    if (frameRoute.id === 'notfound') {
+      return <NotFoundPage path={frameRoute.path} onBack={goBack} onNavigate={navigate} />;
     }
 
     const Screen = screenFor(frameRoute.id);

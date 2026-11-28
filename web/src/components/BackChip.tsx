@@ -43,8 +43,10 @@ export function BackChip({
         setNeeded(false);
         return;
       }
+      // 白名单，不用 [class*="back"]：`mg__backend` 是监测页的「后端」面板，
+      // 名字里带 back 却不是回退 —— 模糊匹配会让那一页既没有页头回退、又让补位键消失。
       const own = !!layer.querySelector(
-        '[data-back], .ph__back, .bar__back, .backchip__btn:not(.backchip__btn--self), [class*="back" i]',
+        '[data-back], .ph__back, .bar__back, .hd__back, .mc__back, .qw-top__act--back, .backchip__btn:not(.backchip__btn--self)',
       ) || [...layer.querySelectorAll('button, [role="button"]')].some((el) => {
         const text = (el.textContent ?? '').trim();
         const name = `${el.getAttribute('aria-label') ?? ''} ${el.getAttribute('title') ?? ''}`;

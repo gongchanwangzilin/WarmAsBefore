@@ -294,8 +294,6 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("newcharacter", typeof(Views.NewCharacterPage));
         // 角色工作室：列表那一行点进来的一页（改 TA 的一切都在这儿，不在列表里）
         Routing.RegisterRoute("studio", typeof(Views.CharacterStudioPage));
-        // 新建角色：角色库顶上那颗按钮进来的四步向导（基本 → 人设 → 形象 → 世界观）
-        Routing.RegisterRoute("newcharacter", typeof(Views.NewCharacterPage));
         Routing.RegisterRoute("shop", typeof(Views.ShopPage));
         Routing.RegisterRoute("showcase-list", typeof(Views.ShowcaseListPage));
         Routing.RegisterRoute("showcase-edit", typeof(Views.ShowcaseEditPage));

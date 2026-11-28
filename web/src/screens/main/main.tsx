@@ -67,7 +67,7 @@ const TOP_BUTTONS: { id: string; label: string }[] = [
 const MENU_ROWS: { id: string; label: string; to?: string; disabled?: boolean; tone?: 'danger' }[] = [
   { id: 'settings', label: '设置', to: '/settings' },
   { id: 'phone', label: '手机' },
-  { id: 'session', label: '本局设定', disabled: true },
+  { id: 'session', label: '本局设定', to: '/newrun?edit=1' },
   { id: 'save', label: '存档管理', to: '/save' },
   { id: 'pet', label: '桌宠模式', to: '/pet' },
   { id: 'title', label: '回标题', to: '/', tone: 'danger' },

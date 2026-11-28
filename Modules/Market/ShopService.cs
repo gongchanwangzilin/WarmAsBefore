@@ -92,6 +92,10 @@ public sealed class ShopService
         try
         {
             _state = await _store.Load<ShopState>(ShopKey) ?? new ShopState();
+            // 种子货架在构造时就建好了，那时还没读盘：这里把已购数量补上，
+            // 否则重开应用后每件都显示「没买过」，送礼/使用会被服务拒掉。
+            foreach (var item in _catalog)
+                item.Owned = _state.Owned.TryGetValue(item.Id, out var owned) ? owned : 0;
             // 合并持久化 AI 商品（保持在最前）
             foreach (var ai in _state.AiItems)
             {

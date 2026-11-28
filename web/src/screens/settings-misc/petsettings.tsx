@@ -164,7 +164,7 @@ function ChoiceRow({
   );
 }
 
-export function Petsettings({ navigate, back }: ScreenProps) {
+export function Petsettings({ bridge, navigate, back }: ScreenProps) {
   const wide = useIsWide(900);
   const [tab, setTab] = useState(0);
 
@@ -596,9 +596,9 @@ export function Petsettings({ navigate, back }: ScreenProps) {
               <span style={bodySm}>打字音</span>
               <span style={rowDesc}>气泡逐字浮现时的那串小键盘声</span>
             </div>
-            <Inert>
-              <GlassButton size="sm">试听</GlassButton>
-            </Inert>
+            <GlassButton size="sm" onClick={() => void bridge.request('pet.sfx', { category: 'typing' }).catch(() => undefined)}>
+              试听
+            </GlassButton>
             <GlassSwitch checked={typingSound} onChange={setTypingSound} label="打字音" />
           </div>
         </Card>
@@ -613,9 +613,9 @@ export function Petsettings({ navigate, back }: ScreenProps) {
             </div>
             <GlassSlider label="单击音效" width={150} value={tapLevel} onChange={setTapLevel} format={() => `${Math.round(tapLevel * 100)}%`} />
             <span style={{ ...caption, textAlign: 'right' }}>{Math.round(tapLevel * 100)}%</span>
-            <Inert>
-              <GlassButton size="sm">试听</GlassButton>
-            </Inert>
+            <GlassButton size="sm" onClick={() => void bridge.request('pet.sfx', { category: 'tap' }).catch(() => undefined)}>
+              试听
+            </GlassButton>
           </div>
           <Sep bleed />
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 150px 72px 44px', gap: 'var(--w-space-2)', alignItems: 'center', padding: '10px 0' }}>
@@ -625,9 +625,9 @@ export function Petsettings({ navigate, back }: ScreenProps) {
             </div>
             <GlassSlider label="打字音音量" width={150} value={typingLevel} onChange={setTypingLevel} format={() => `${Math.round(typingLevel * 100)}%`} />
             <span style={{ ...caption, textAlign: 'right' }}>{Math.round(typingLevel * 100)}%</span>
-            <Inert>
-              <GlassButton size="sm">试听</GlassButton>
-            </Inert>
+            <GlassButton size="sm" onClick={() => void bridge.request('pet.sfx', { category: 'typing' }).catch(() => undefined)}>
+              试听
+            </GlassButton>
           </div>
           <Sep bleed />
           <SliderRow

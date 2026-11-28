@@ -20,25 +20,19 @@ export function Pet({ back }: ScreenProps) {
         color: 'var(--w-ink-on-signal)',
       }}
     >
-      {/* 立绘区域：点击角色是「嘀咕一句」，双击回主窗口；这里单击 = 返回 */}
-      <button
-        type="button"
-        aria-label="TA"
-        data-back="1"
-        onClick={back}
+      {/* 立绘区域。源码里单击是「嘀咕一句」、双击才回主窗口；这里没有嘀咕的后端，
+          所以它不是按钮 —— 点角色就退出是反直觉的，退出口只有左下角那一颗。 */}
+      <div
         style={{
           position: 'absolute',
           top: 58,
           bottom: 50,
           left: 0,
           right: 0,
-          border: 0,
-          background: 'none',
-          padding: 0,
-          cursor: 'pointer',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
+          pointerEvents: 'none',
         }}
       >
         {/* 立绘占位框：按立绘区的高度定高、宽随之（AspectFit 的同一条规矩），不写死 220×300 */}
@@ -53,7 +47,7 @@ export function Pet({ back }: ScreenProps) {
             borderRadius: 14,
           }}
         />
-      </button>
+      </div>
 
       {/* 名字角标 */}
       <span
