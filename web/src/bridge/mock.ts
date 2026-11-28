@@ -110,6 +110,46 @@ const MOCK_RUN = {
   persona: '',
 };
 
+/** 假地图：两个地点、四页场景，坐标是画布单位，用来验卡片与连线。 */
+const MOCK_MAP = {
+  name: '温暖地图',
+  currentSceneId: 'sc-study',
+  startSceneId: 'sc-study',
+  metersPerUnit: 0.5,
+  locations: [
+    {
+      id: 'loc-home',
+      name: '家',
+      parentId: '',
+      note: '你们两个人住的地方',
+      x: 0,
+      y: 0,
+      scenes: [
+        { id: 'sc-study', name: '书房', note: '灯下补书', background: '', backgroundColor: '#2C1810', x: 40, y: 40 },
+        { id: 'sc-kitchen', name: '厨房', note: '夜里煮面', background: '', backgroundColor: '#241A14', x: 240, y: 40 },
+      ],
+    },
+    {
+      id: 'loc-town',
+      name: '镇上',
+      parentId: '',
+      note: '',
+      x: 0,
+      y: 0,
+      scenes: [
+        { id: 'sc-river', name: '河边', note: '晚风', background: '', backgroundColor: '#16202A', x: 40, y: 200 },
+        { id: 'sc-cafe', name: '咖啡馆', note: '靠窗那张桌', background: '', backgroundColor: '#231E18', x: 240, y: 200 },
+      ],
+    },
+  ],
+  edges: [
+    { id: 'e1', a: 'sc-study', b: 'sc-kitchen', kind: 'line', note: '' },
+    { id: 'e2', a: 'sc-study', b: 'sc-river', kind: 'line', note: '' },
+    { id: 'e3', a: 'sc-river', b: 'sc-cafe', kind: 'line', note: '' },
+  ],
+  transits: [] as { id: string; x: number; y: number }[],
+};
+
 const handlers = {
   'ui.tokens': () => ({ tokens: MOCK_TOKENS, theme: 'light' as const }),
   'palette.swatches': () => ({
@@ -148,6 +188,18 @@ const handlers = {
   'save.backup': () => ({ ok: false, cancelled: true, count: 0, message: '浏览器里的假后端不能选目录。' }),
   'cloud.sync': () => ({ ok: false, message: '浏览器里的假后端没有云存档。' }),
 
+  'map.state': () => ({
+    ...MOCK_MAP,
+    locations: MOCK_MAP.locations.map((loc) => ({ ...loc, scenes: loc.scenes.map((sc) => ({ ...sc })) })),
+    edges: MOCK_MAP.edges.map((e) => ({ ...e })),
+  }),
+  'map.travel': (params: Params<'map.travel'>) => {
+    const all = MOCK_MAP.locations.flatMap((loc) => loc.scenes);
+    const hit = all.find((sc) => sc.id === params.id);
+    if (!hit) throw { code: 'E_BAD_PARAMS' as const, message: '地图上没有这一页。' };
+    MOCK_MAP.currentSceneId = hit.id;
+    return { ok: true, route: [hit.id], seconds: 6 };
+  },
   'shop.catalog': () => ({
     coins: MOCK_SHOP.coins,
     wallet: '亲密币 ' + MOCK_SHOP.coins,

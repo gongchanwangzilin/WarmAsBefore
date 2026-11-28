@@ -62,6 +62,8 @@ public sealed class WebBridge
     private readonly Services.CloudSync.CloudSyncService _cloud;
     /// <summary>资料包导入：按内容判断是角色 / 存档 / 插件 / 素材，再各走各的通道。</summary>
     private readonly Modules.DataPack.SmartImporter _import;
+    /// <summary>场景图：地点、场景、连线与寻路行走。</summary>
+    private readonly Services.MapService _map;
 
     /// <summary>一次 <c>voice.listen</c> 的取消令牌：<c>voice.cancel</c> 与它接的正是引擎自己的 StopListening。</summary>
     private CancellationTokenSource? _voiceCts;
@@ -103,7 +105,7 @@ public sealed class WebBridge
         Modules.Tools.ToolManager tools, Modules.MinecraftBridge.MaidBridgeService maid,
         PersonaMemoryService persona, BackgroundService background, SpeechService speech,
         Modules.Market.ShopService shop, Services.CloudSync.CloudSyncService cloud,
-        Modules.DataPack.SmartImporter import) : this()
+        Modules.DataPack.SmartImporter import, Services.MapService map) : this()
     {
         _settings = settings;
         _saves = saves;
@@ -128,10 +130,15 @@ public sealed class WebBridge
         _shop = shop;
         _cloud = cloud;
         _import = import;
+        _map = map;
 
         // 天气轮询改的是背景服务里的场景：它一变，整份外观就重新推一次，
         // 前端天气层（web/src/lib/atmosphere.ts）据此换雨/雪/尘，不用自己猜。
         _background.Changed += _ => EmitAll("appearance.changed", new { appearance = AppearanceOf(_settings.Current) });
+
+        // 地图：编辑或走完一段路都推一条，地图页据此重画（当前位置与卡片顺序都会变）。
+        _map.MapChanged += () => EmitAll("map.changed", new { currentSceneId = _map.CurrentSceneId });
+        _map.SceneChanged += scene => EmitAll("map.changed", new { currentSceneId = scene.Id });
     }
 
     /// <summary>宿主 → 前端的发送通道；页面拿到 WebView 后挂上（见 WebShellPage）。</summary>
@@ -319,6 +326,8 @@ public sealed class WebBridge
         "shop.use" => await ShopActionAsync(p, "use"),
         "shop.generate" => await ShopGenerateAsync(p),
         "shop.sync" => await ShopSyncAsync(p),
+        "map.state" => await MapStateAsync(),
+        "map.travel" => await MapTravelAsync(p),
         "cloud.list" => await CloudListAsync(),
         "cloud.sync" => await CloudSyncNowAsync(),
         "import.zip" => await ImportZipAsync(),
@@ -1186,6 +1195,72 @@ public sealed class WebBridge
         if (category.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "pet.sfx 需要 {category}：tap / typing / purr。");
         Services.PetService.PlayPetSfx(category);
         return new { played = true, category };
+    }
+
+    // ==================== 地图 ====================
+
+    /// <summary>
+    /// <c>map.state</c>：整张场景图（地点 → 场景、连线、当前位置）。
+    /// 前端地图页按这里的坐标画卡片与连线，不再自己编一张网格纸。
+    /// </summary>
+    private async Task<object?> MapStateAsync()
+    {
+        await _map.InitializeAsync();
+        var map = _map.Map;
+        return new
+        {
+            name = map.Name,
+            currentSceneId = _map.CurrentSceneId,
+            startSceneId = map.StartSceneId,
+            metersPerUnit = map.MetersPerUnit,
+            locations = map.Locations.Select(l => new
+            {
+                id = l.Id,
+                name = l.Name,
+                parentId = l.ParentId,
+                note = l.Note,
+                x = l.X,
+                y = l.Y,
+                scenes = l.Scenes.Select(s => new
+                {
+                    id = s.Id,
+                    name = s.Name,
+                    note = s.Note,
+                    background = s.Background,
+                    backgroundColor = s.BackgroundColor,
+                    x = s.X,
+                    y = s.Y,
+                }).ToList(),
+            }).ToList(),
+            edges = map.Edges.Select(e => new { id = e.Id, a = e.A, b = e.B, kind = e.Kind, note = e.Note }).ToList(),
+            transits = map.Transits.Select(t => new { id = t.Id, x = t.X, y = t.Y }).ToList(),
+        };
+    }
+
+    /// <summary>
+    /// <c>map.travel</c>：走到某个场景。找路与实际行走都交给 MapService（与主界面同一套寻路），
+    /// 这里只负责把「能不能走、多远、多久」先回给前端；走完由 <c>map.changed</c> 事件通知。
+    /// </summary>
+    private async Task<object?> MapTravelAsync(JsonElement p)
+    {
+        await _map.InitializeAsync();
+        var target = OptionalText(p, "id");
+        if (target.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "map.travel 需要 {id}：去哪一页场景。");
+
+        var from = _map.CurrentSceneId;
+        if (from == target) return new { ok = true, route = new[] { target }, seconds = 0.0, message = "已经在这里了。" };
+
+        var route = _map.FindShortest(from, target);
+        if (route is null || route.Count == 0)
+            throw new WebBridgeException("E_REJECTED", "从这里走不到那一页：先把两处用连线接起来。");
+
+        var seconds = _map.RouteSeconds(route);
+        _ = Task.Run(async () =>
+        {
+            try { await _map.WalkRouteAsync(route); }
+            catch (Exception ex) { App.WriteLog("WebBridge.map.travel -> " + ex.Message); }
+        });
+        return new { ok = true, route = route.Select(n => n.Id).ToList(), seconds };
     }
 
     // ==================== 通用：打开链接 / 导入资料包 / 备份存档 ====================

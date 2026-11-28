@@ -155,6 +155,31 @@ export type SettingEdit =
   | { key: 'story.autoSave'; value: boolean }
   | { key: 'language.locale'; value: SettingsValues['language']['locale'] };
 
+/** 地图里的一页场景（C# 的 MapScene，只取画面上用得到的字段）。 */
+export type MapSceneRow = {
+  id: string;
+  name: string;
+  note: string;
+  background: string;
+  backgroundColor: string;
+  x: number;
+  y: number;
+};
+
+/** 一个地点（一组场景）。 */
+export type MapLocationRow = {
+  id: string;
+  name: string;
+  parentId: string;
+  note: string;
+  x: number;
+  y: number;
+  scenes: MapSceneRow[];
+};
+
+/** 一条连线。A / B 是场景或临时节点的 id。 */
+export type MapEdgeRow = { id: string; a: string; b: string; kind: string; note: string };
+
 /** 商店的一件商品（C# 的 Models/ShopItem，只取页面上真的用得到的字段）。 */
 export type ShopItemRow = {
   id: string;
@@ -277,6 +302,24 @@ export type Requests = {
   'cloud.sync': { params: Record<string, never>; result: { ok: boolean; message: string } };
   /** 试听桌宠音效：tap / typing / purr（走桌宠自己的播放通道）。 */
   'pet.sfx': { params: { category: 'tap' | 'typing' | 'purr' }; result: { played: boolean; category: string } };
+  /** 整张场景图：地点 → 场景、连线、当前位置。 */
+  'map.state': {
+    params: Record<string, never>;
+    result: {
+      name: string;
+      currentSceneId: string;
+      startSceneId: string;
+      metersPerUnit: number;
+      locations: MapLocationRow[];
+      edges: MapEdgeRow[];
+      transits: { id: string; x: number; y: number }[];
+    };
+  };
+  /** 走到某页场景：找路与行走都在宿主里，这里回路线与预计秒数。 */
+  'map.travel': {
+    params: { id: string };
+    result: { ok: boolean; route: string[]; seconds: number; message?: string };
+  };
   /** 商店：整张货架 + 钱包 + 战绩。 */
   'shop.catalog': {
     params: Record<string, never>;
@@ -813,6 +856,8 @@ export type ServerEvents = {
   'nav.request': { route: string };
   'appearance.changed': { appearance: Appearance };
   'settings.changed': { values: SettingsValues };
+  /** 地图变了（编辑或走完一段路）：地图页据此重画。 */
+  'map.changed': { currentSceneId: string };
   /** 有存档/角色写盘时宿主推一条，页面据此重读（跨窗口联动靠它）。 */
   'data.changed': { what: 'saves' | 'characters' };
   'theme.tokens': { tokens: TokenMap };
