@@ -1212,12 +1212,43 @@ export type Requests = {
         mapSceneRef: string;
         mapSceneName: string;
         aiRules: string;
-        modes: { id: string; name: string }[];
+        modes: { id: string; name: string; lighting: string; timeRanges: string[] }[];
       }[];
       scenes: { id: string; name: string }[];
       activeEntryId: string;
       activeModeId: string;
     };
+  };
+  /** 新建一条场景库条目。 */
+  'scenelib.entry.add': { params: { name: string }; result: { ok: boolean; id: string; name: string; message: string } };
+  /** 条目改名。 */
+  'scenelib.entry.rename': {
+    params: { entryId: string; name: string };
+    result: { ok: boolean; id: string; name: string; message: string };
+  };
+  /** 删条目（连模式一起）。 */
+  'scenelib.entry.remove': { params: { entryId: string }; result: { ok: boolean; id: string; message: string } };
+  /** 加模式。 */
+  'scenelib.mode.add': {
+    params: { entryId: string; name: string };
+    result: { ok: boolean; entryId: string; modeId: string; name: string; message: string };
+  };
+  /** 模式改名。 */
+  'scenelib.mode.rename': {
+    params: { entryId: string; modeId: string; name: string };
+    result: { ok: boolean; entryId: string; modeId: string; name: string; message: string };
+  };
+  /** 删模式。 */
+  'scenelib.mode.remove': { params: { entryId: string; modeId: string }; result: { ok: boolean; entryId: string; modeId: string; message: string } };
+  /** 模式的灯光与时间区间：lighting 认 dim/normal/bright，timeRanges 是逗号分隔的 HH:mm-HH:mm。 */
+  'scenelib.mode.set': {
+    params: { entryId: string; modeId: string; lighting?: string; timeRanges?: string };
+    result: { ok: boolean; entryId: string; modeId: string; lighting: string; timeRanges: string[]; message: string };
+  };
+  /** 应用到画面：真的切换当前场景。 */
+  'scenelib.apply': {
+    params: { entryId: string; modeId?: string };
+    result: { ok: boolean; status: string; message: string; visibleChange: boolean; activeEntryId: string; activeModeId: string };
   };
   /** 引用/取消引用地图场景：sceneId 空串 = 改用自己的背景。 */
   'scenelib.mapScene': {

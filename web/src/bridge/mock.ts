@@ -302,7 +302,7 @@ const MOCK_SCENELIB = [
     note: '灯下补书',
     mapSceneRef: 'sc-study',
     aiRules: '深夜自动把灯光调暗。',
-    modes: [{ id: 'sm-night', name: '夜灯' }],
+    modes: [{ id: 'sm-night', name: '夜灯', lighting: 'dim', timeRanges: ['22:00-06:00'] }],
   },
 ];
 
@@ -978,6 +978,73 @@ const handlers = {
     activeEntryId: '',
     activeModeId: '',
   }),
+  'scenelib.entry.add': (params: Params<'scenelib.entry.add'>) => {
+    const id = 'sl-' + Math.random().toString(36).slice(2, 8);
+    MOCK_SCENELIB.push({ id, name: params.name, note: '', mapSceneRef: '', aiRules: '', modes: [] });
+    return { ok: true, id, name: params.name, message: `新建了「${params.name}」（浏览器里是内存）。` };
+  },
+  'scenelib.entry.rename': (params: Params<'scenelib.entry.rename'>) => {
+    const row = MOCK_SCENELIB.find((entry) => entry.id === params.entryId);
+    if (!row) throw { code: 'E_NOT_FOUND' as const, message: '场景库里没有这一条。' };
+    row.name = params.name;
+    return { ok: true, id: row.id, name: row.name, message: `改名为「${row.name}」。` };
+  },
+  'scenelib.entry.remove': (params: Params<'scenelib.entry.remove'>) => {
+    const at = MOCK_SCENELIB.findIndex((entry) => entry.id === params.entryId);
+    if (at < 0) throw { code: 'E_NOT_FOUND' as const, message: '场景库里没有这一条。' };
+    MOCK_SCENELIB.splice(at, 1);
+    return { ok: true, id: params.entryId, message: '删掉了。' };
+  },
+  'scenelib.mode.add': (params: Params<'scenelib.mode.add'>) => {
+    const row = MOCK_SCENELIB.find((entry) => entry.id === params.entryId);
+    if (!row) throw { code: 'E_NOT_FOUND' as const, message: '场景库里没有这一条。' };
+    const modeId = 'sm-' + Math.random().toString(36).slice(2, 8);
+    row.modes.push({ id: modeId, name: params.name, lighting: 'normal', timeRanges: [] });
+    return { ok: true, entryId: row.id, modeId, name: params.name, message: `加了模式「${params.name}」。` };
+  },
+  'scenelib.mode.rename': (params: Params<'scenelib.mode.rename'>) => {
+    const row = MOCK_SCENELIB.find((entry) => entry.id === params.entryId);
+    const mode = row?.modes.find((m) => m.id === params.modeId);
+    if (!row || !mode) throw { code: 'E_NOT_FOUND' as const, message: '没有这个模式。' };
+    mode.name = params.name;
+    return { ok: true, entryId: row.id, modeId: mode.id, name: mode.name, message: `模式改名为「${mode.name}」。` };
+  },
+  'scenelib.mode.remove': (params: Params<'scenelib.mode.remove'>) => {
+    const row = MOCK_SCENELIB.find((entry) => entry.id === params.entryId);
+    const at = row?.modes.findIndex((m) => m.id === params.modeId) ?? -1;
+    if (!row || at < 0) throw { code: 'E_NOT_FOUND' as const, message: '没有这个模式。' };
+    row.modes.splice(at, 1);
+    return { ok: true, entryId: row.id, modeId: params.modeId, message: '删掉了这个模式。' };
+  },
+  'scenelib.mode.set': (params: Params<'scenelib.mode.set'>) => {
+    const row = MOCK_SCENELIB.find((entry) => entry.id === params.entryId);
+    const mode = row?.modes.find((m) => m.id === params.modeId);
+    if (!row || !mode) throw { code: 'E_NOT_FOUND' as const, message: '没有这个模式。' };
+    if (params.lighting) mode.lighting = params.lighting;
+    if (params.timeRanges !== undefined) {
+      mode.timeRanges = params.timeRanges.split(',').map((s) => s.trim()).filter(Boolean);
+    }
+    return {
+      ok: true,
+      entryId: row.id,
+      modeId: mode.id,
+      lighting: mode.lighting,
+      timeRanges: mode.timeRanges,
+      message: `「${mode.name}」：灯光 ${mode.lighting}，时间 ${mode.timeRanges.join('、') || '不限'}。`,
+    };
+  },
+  'scenelib.apply': (params: Params<'scenelib.apply'>) => {
+    const row = MOCK_SCENELIB.find((entry) => entry.id === params.entryId);
+    if (!row) throw { code: 'E_NOT_FOUND' as const, message: '场景库里没有这一条。' };
+    return {
+      ok: true,
+      status: 'applied',
+      message: `切到了「${row.name}」（浏览器里没有画面可换，只记下这一步）。`,
+      visibleChange: true,
+      activeEntryId: row.id,
+      activeModeId: params.modeId ?? '',
+    };
+  },
   'scenelib.mapScene': (params: Params<'scenelib.mapScene'>) => {
     const row = MOCK_SCENELIB.find((entry) => entry.id === params.entryId);
     if (!row) throw { code: 'E_NOT_FOUND' as const, message: '场景库里没有这一条。' };

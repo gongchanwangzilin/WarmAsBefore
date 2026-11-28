@@ -5,15 +5,15 @@ import { SignalButton } from '../../components/SignalButton';
 import type { ScreenProps } from '../types';
 import { Actions, Note, Stack } from './parts';
 
-type ModeRow = { id: string; name: string; detail: string };
+type ModeRow = { id: string; name: string; detail: string; lighting: string; timeRanges: string[] };
 type LibraryEntry = { id: string; name: string; mapSceneRef: string; mapSceneName: string; aiRules: string; modes: ModeRow[] };
 
 /**
  * 场景工坊：SceneLibraryPage.xaml 的条目列表 + 选中条目操作区 + 底部生效说明。
  *
- * 库读 `scenelib.list`（SceneDirector.Library 那一份）；「引用地图场景」与「变换规则」
- * 分别写回 `scenelib.mapScene` / `scenelib.rules` 并落盘。
- * 新建条目、改名、增删模式、以及「应用」这一版还没接：界面照实说，不假装改到了。
+ * 库读 `scenelib.list`（SceneDirector.Library 那一份）。增删改名、引用地图场景、变换规则、
+ * 模式的灯光与时间区间、以及「应用到画面」分别走 scenelib.entry.* / mode.* / mapScene / rules / apply，
+ * 全部 SaveAsync 落盘。背景与 BGM 还要素材库的选择器，这一版没接（按钮照实说）。
  */
 export function Scenelibrary({ bridge, back }: ScreenProps) {
   const [entries, setEntries] = useState<LibraryEntry[]>([]);
@@ -37,7 +37,13 @@ export function Scenelibrary({ bridge, back }: ScreenProps) {
             mapSceneRef: row.mapSceneRef,
             mapSceneName: row.mapSceneName,
             aiRules: row.aiRules,
-            modes: row.modes.map((mode) => ({ id: mode.id, name: mode.name, detail: '灯光 normal｜不限时间｜背景沿用条目｜不改音乐' })),
+            modes: row.modes.map((mode) => ({
+              id: mode.id,
+              name: mode.name,
+              lighting: mode.lighting,
+              timeRanges: mode.timeRanges,
+              detail: `灯光 ${mode.lighting}｜${mode.timeRanges.length > 0 ? mode.timeRanges.join('、') : '不限时间'}｜背景沿用条目｜不改音乐`,
+            })),
           })),
         );
         setScenes(result.scenes);
@@ -62,12 +68,116 @@ export function Scenelibrary({ bridge, back }: ScreenProps) {
 
   const selected = entries.find((e) => e.id === selectedId) ?? null;
 
-  /** 模式那一排钮：没接的点了照实说，别让它看起来可用。 */
-  const modeBtn = (label: string) => <TextBtn onClick={() => notWired(label)}>{label}</TextBtn>;
+  const selectedMode = selected?.modes.find((mode) => mode.id === selectedModeId) ?? null;
 
-  // 新建 / 改名 / 删条目 / 加模式这些还没有桥方法：点了就照实说，不改本地列表冒充已保存。
-  const notWired = (what: string) => {
-    setStatus(`${what}还没有桥方法（scenelib.entry / scenelib.mode）：这一版只能在桌面端改。`);
+  // 一次调用的外壳：忙、失败原话上屏、成功重读。
+  const run = async (work: () => Promise<string>) => {
+    if (busy) return;
+    setBusy(true);
+    setStatus('');
+    try {
+      setStatus(await work());
+      await load();
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : '这一步没做成，宿主没有说明原因。');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addEntry = () => {
+    const name = window.prompt('新场景库条目', '未命名场景');
+    if (!name || !name.trim()) return;
+    void run(async () => {
+      const result = await bridge.request('scenelib.entry.add', { name: name.trim() });
+      setSelectedId(result.id);
+      return result.message;
+    });
+  };
+
+  const renameEntry = () => {
+    if (!selected) return;
+    const name = window.prompt('重命名', selected.name);
+    if (!name || !name.trim()) return;
+    void run(async () => {
+      const result = await bridge.request('scenelib.entry.rename', { entryId: selected.id, name: name.trim() });
+      return result.message;
+    });
+  };
+
+  const removeEntry = () => {
+    if (!selected) return;
+    if (!window.confirm(`确定删除「${selected.name}」及其全部模式吗？`)) return;
+    void run(async () => {
+      const result = await bridge.request('scenelib.entry.remove', { entryId: selected.id });
+      setSelectedId(null);
+      setSelectedModeId(null);
+      return result.message;
+    });
+  };
+
+  const addMode = () => {
+    if (!selected) return;
+    const name = window.prompt('新模式', '夜灯 / 雨天');
+    if (!name || !name.trim()) return;
+    void run(async () => {
+      const result = await bridge.request('scenelib.mode.add', { entryId: selected.id, name: name.trim() });
+      setSelectedModeId(result.modeId);
+      return result.message;
+    });
+  };
+
+  const renameMode = () => {
+    if (!selected || !selectedMode) return;
+    const name = window.prompt('模式命名', selectedMode.name);
+    if (!name || !name.trim()) return;
+    void run(async () => {
+      const result = await bridge.request('scenelib.mode.rename', { entryId: selected.id, modeId: selectedMode.id, name: name.trim() });
+      return result.message;
+    });
+  };
+
+  const removeMode = () => {
+    if (!selected || !selectedMode) return;
+    if (!window.confirm(`删掉模式「${selectedMode.name}」？`)) return;
+    void run(async () => {
+      const result = await bridge.request('scenelib.mode.remove', { entryId: selected.id, modeId: selectedMode.id });
+      setSelectedModeId(null);
+      return result.message;
+    });
+  };
+
+  /** 灯光：三档循环（dim → normal → bright）。 */
+  const cycleLighting = () => {
+    if (!selected || !selectedMode) return;
+    const next = selectedMode.lighting === 'dim' ? 'normal' : selectedMode.lighting === 'normal' ? 'bright' : 'dim';
+    void run(async () => {
+      const result = await bridge.request('scenelib.mode.set', { entryId: selected.id, modeId: selectedMode.id, lighting: next });
+      return result.message;
+    });
+  };
+
+  /** 时间区间：一句 HH:mm-HH:mm，多条用逗号分开；留空就不由时间触发。 */
+  const editTimeRanges = () => {
+    if (!selected || !selectedMode) return;
+    const next = window.prompt('时间区间（HH:mm-HH:mm，多条用逗号分开；留空=不限）', selectedMode.timeRanges.join(','));
+    if (next === null) return;
+    void run(async () => {
+      const result = await bridge.request('scenelib.mode.set', { entryId: selected.id, modeId: selectedMode.id, timeRanges: next });
+      return result.message;
+    });
+  };
+
+  /** 应用：真的切换当前场景（画面、灯光、音乐一起走）。 */
+  const applyScene = () => {
+    if (!selected) return;
+    void run(async () => {
+      const result = await bridge.request('scenelib.apply', {
+        entryId: selected.id,
+        ...(selectedMode ? { modeId: selectedMode.id } : {}),
+      });
+      return result.message;
+    });
   };
 
   /** 引用地图场景：从宿主给的地图场景里挑一个，写回这一条。 */
@@ -110,12 +220,21 @@ export function Scenelibrary({ bridge, back }: ScreenProps) {
       <PageHeader
         title="场景工坊"
         onBack={back}
-        right={<SignalButton onClick={() => notWired('新建条目')}>＋ 新建</SignalButton>}
+        right={
+          <SignalButton onClick={() => addEntry()}>＋ 新建</SignalButton>
+        }
       />
 
       <div className="screen">
         {loadError ? <Note warn>{loadError}</Note> : null}
         {status ? <Note>{status}</Note> : null}
+        {selected ? (
+          <Actions>
+            <SignalButton onClick={() => applyScene()}>
+              {busy ? '正在切换…' : `应用这一场景${selectedMode ? `（${selectedMode.name}）` : ''}`}
+            </SignalButton>
+          </Actions>
+        ) : null}
         <Stack gap={4}>
           <Card>
             {entries.map((entry) => (
@@ -137,7 +256,7 @@ export function Scenelibrary({ bridge, back }: ScreenProps) {
           {selected ? (
             <Card>
               <Actions>
-                <TextBtn onClick={() => notWired('重命名')}>重命名</TextBtn>
+                <TextBtn onClick={() => renameEntry()}>重命名</TextBtn>
                 <TextBtn onClick={() => setPicking((value) => !value)} disabled={busy || scenes.length === 0}>
                   {picking ? '收起场景清单' : '引用地图场景'}
                 </TextBtn>
@@ -146,8 +265,8 @@ export function Scenelibrary({ bridge, back }: ScreenProps) {
                 </TextBtn>
               </Actions>
               <Actions>
-                <TextBtn onClick={() => notWired('新建模式')}>＋ 加模式</TextBtn>
-                <TextBtn onClick={() => notWired('删除条目')}>删除条目</TextBtn>
+                <TextBtn onClick={() => addMode()}>＋ 加模式</TextBtn>
+                <TextBtn onClick={() => removeEntry()}>删除条目</TextBtn>
               </Actions>
 
               <p style={{ margin: 0, fontSize: 'var(--w-size-caption)', color: 'var(--w-ink-muted)', lineHeight: 1.6 }}>
@@ -186,14 +305,22 @@ export function Scenelibrary({ bridge, back }: ScreenProps) {
               </div>
 
               <Actions>
-                {modeBtn('模式名')}
-                {modeBtn('背景')}
-                {modeBtn('BGM')}
+                <TextBtn onClick={() => renameMode()} disabled={!selectedMode}>
+                  模式名
+                </TextBtn>
+                <TextBtn onClick={() => setStatus('模式背景还要素材库的选择器：这一版没接，改不了。')}>背景</TextBtn>
+                <TextBtn onClick={() => setStatus('模式 BGM 还要素材库的选择器：这一版没接，改不了。')}>BGM</TextBtn>
               </Actions>
               <Actions>
-                {modeBtn('灯光')}
-                {modeBtn('时间区间')}
-                {modeBtn('删除模式')}
+                <TextBtn onClick={() => cycleLighting()} disabled={!selectedMode}>
+                  {`灯光：${selectedMode?.lighting ?? '—'}`}
+                </TextBtn>
+                <TextBtn onClick={() => editTimeRanges()} disabled={!selectedMode}>
+                  时间区间
+                </TextBtn>
+                <TextBtn onClick={() => removeMode()} disabled={!selectedMode}>
+                  删除模式
+                </TextBtn>
               </Actions>
             </Card>
           ) : null}
@@ -202,8 +329,8 @@ export function Scenelibrary({ bridge, back }: ScreenProps) {
         <Stack gap={1} style={{ marginTop: 'var(--w-space-4)' }}>
           <span style={{ fontSize: 'var(--w-size-small)', color: 'var(--w-ink-body)' }}>{stateText}</span>
           <Note>
-            引用地图场景与变换规则会写回盘上；点条目右侧的「选中」只把这一条挑出来，不会换掉正在演的场景（切换还没桥方法）。
-            新建条目、改名、增删模式这一版也还没接，点了会照实说。
+            「应用这一场景」会真的切换画面、灯光与音乐；条目与模式的增删改名、地图引用、变换规则都写回盘上。
+            模式的背景与 BGM 还要素材库的选择器，这一版没接。
           </Note>
         </Stack>
       </div>

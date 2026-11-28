@@ -398,6 +398,14 @@ public sealed class WebBridge
         "model.deploy.cancel" => ModelDeployCancel(p),
         "model.remove" => await ModelRemoveAsync(p),
         "scenelib.list" => await SceneLibListAsync(),
+        "scenelib.entry.add" => await SceneLibEntryAddAsync(p),
+        "scenelib.entry.rename" => await SceneLibEntryRenameAsync(p),
+        "scenelib.entry.remove" => await SceneLibEntryRemoveAsync(p),
+        "scenelib.mode.add" => await SceneLibModeAddAsync(p),
+        "scenelib.mode.rename" => await SceneLibModeRenameAsync(p),
+        "scenelib.mode.remove" => await SceneLibModeRemoveAsync(p),
+        "scenelib.mode.set" => await SceneLibModeSetAsync(p),
+        "scenelib.apply" => await SceneLibApplyAsync(p),
         "scenelib.mapScene" => await SceneLibMapSceneAsync(p),
         "scenelib.rules" => await SceneLibRulesAsync(p),
         "worldbook.get" => await WorldbookGetAsync(p),
@@ -3440,6 +3448,188 @@ public sealed class WebBridge
                 modes = entry.Modes.Select(mode => new { id = mode.Id, name = mode.Name }).ToList(),
             }).ToList(),
             scenes,
+            activeEntryId = _scenes.Active?.Id ?? "",
+            activeModeId = _scenes.ActiveMode?.Id ?? "",
+        };
+    }
+
+    /// <summary><c>scenelib.entry.add</c>：{name} 新建一条场景库条目并落盘。</summary>
+    private async Task<object?> SceneLibEntryAddAsync(JsonElement p)
+    {
+        await _scenes.LoadAsync();
+        var name = OptionalText(p, "name").Trim();
+        if (name.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "scenelib.entry.add 需要 {name}：新条目叫什么。");
+        var entry = _scenes.AddEntry(name);
+        await _scenes.SaveAsync();
+        Emit("data.changed", new { what = "scenes" });
+        return new { ok = true, id = entry.Id, name = entry.Name, message = $"新建了「{entry.Name}」。" };
+    }
+
+    /// <summary><c>scenelib.entry.rename</c>：{entryId, name}。</summary>
+    private async Task<object?> SceneLibEntryRenameAsync(JsonElement p)
+    {
+        await _scenes.LoadAsync();
+        var entryId = OptionalText(p, "entryId").Trim();
+        var name = OptionalText(p, "name").Trim();
+        if (entryId.Length == 0 || name.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "scenelib.entry.rename 需要 {entryId, name}。");
+        var entry = _scenes.Library.FirstOrDefault(row => row.Id == entryId)
+                    ?? throw new WebBridgeException("E_NOT_FOUND", "场景库里没有这一条：先刷新列表。");
+        entry.Name = name;
+        await _scenes.SaveAsync();
+        Emit("data.changed", new { what = "scenes" });
+        return new { ok = true, id = entry.Id, name = entry.Name, message = $"改名为「{entry.Name}」。" };
+    }
+
+    /// <summary><c>scenelib.entry.remove</c>：{entryId}。连它的模式一起删；正生效的会一起退掉。</summary>
+    private async Task<object?> SceneLibEntryRemoveAsync(JsonElement p)
+    {
+        await _scenes.LoadAsync();
+        var entryId = OptionalText(p, "entryId").Trim();
+        if (entryId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "scenelib.entry.remove 需要 {entryId}。");
+        var entry = _scenes.Library.FirstOrDefault(row => row.Id == entryId)
+                    ?? throw new WebBridgeException("E_NOT_FOUND", "场景库里没有这一条（可能已经删了）。");
+        var name = entry.Name;
+        _scenes.RemoveEntry(entryId);
+        await _scenes.SaveAsync();
+        Emit("data.changed", new { what = "scenes" });
+        return new { ok = true, id = entryId, message = $"删掉了「{name}」及其模式。" };
+    }
+
+    /// <summary><c>scenelib.mode.add</c>：{entryId, name} 给这一条加个模式。</summary>
+    private async Task<object?> SceneLibModeAddAsync(JsonElement p)
+    {
+        await _scenes.LoadAsync();
+        var entryId = OptionalText(p, "entryId").Trim();
+        var name = OptionalText(p, "name").Trim();
+        if (entryId.Length == 0 || name.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "scenelib.mode.add 需要 {entryId, name}。");
+        var entry = _scenes.Library.FirstOrDefault(row => row.Id == entryId)
+                    ?? throw new WebBridgeException("E_NOT_FOUND", "场景库里没有这一条：先刷新列表。");
+        var mode = _scenes.AddMode(entry, name);
+        await _scenes.SaveAsync();
+        Emit("data.changed", new { what = "scenes" });
+        return new { ok = true, entryId, modeId = mode.Id, name = mode.Name, message = $"加了模式「{mode.Name}」。" };
+    }
+
+    /// <summary><c>scenelib.mode.rename</c>：{entryId, modeId, name}。</summary>
+    private async Task<object?> SceneLibModeRenameAsync(JsonElement p)
+    {
+        await _scenes.LoadAsync();
+        var entryId = OptionalText(p, "entryId").Trim();
+        var modeId = OptionalText(p, "modeId").Trim();
+        var name = OptionalText(p, "name").Trim();
+        if (entryId.Length == 0 || modeId.Length == 0 || name.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "scenelib.mode.rename 需要 {entryId, modeId, name}。");
+        var entry = _scenes.Library.FirstOrDefault(row => row.Id == entryId)
+                    ?? throw new WebBridgeException("E_NOT_FOUND", "场景库里没有这一条。");
+        var mode = entry.Modes.FirstOrDefault(row => row.Id == modeId)
+                   ?? throw new WebBridgeException("E_NOT_FOUND", "这一条下面没有这个模式（可能已经删了）。");
+        mode.Name = name;
+        await _scenes.SaveAsync();
+        Emit("data.changed", new { what = "scenes" });
+        return new { ok = true, entryId, modeId, name = mode.Name, message = $"模式改名为「{mode.Name}」。" };
+    }
+
+    /// <summary><c>scenelib.mode.remove</c>：{entryId, modeId}。</summary>
+    private async Task<object?> SceneLibModeRemoveAsync(JsonElement p)
+    {
+        await _scenes.LoadAsync();
+        var entryId = OptionalText(p, "entryId").Trim();
+        var modeId = OptionalText(p, "modeId").Trim();
+        if (entryId.Length == 0 || modeId.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "scenelib.mode.remove 需要 {entryId, modeId}。");
+        var entry = _scenes.Library.FirstOrDefault(row => row.Id == entryId)
+                    ?? throw new WebBridgeException("E_NOT_FOUND", "场景库里没有这一条。");
+        var mode = entry.Modes.FirstOrDefault(row => row.Id == modeId)
+                   ?? throw new WebBridgeException("E_NOT_FOUND", "这一条下面没有这个模式（可能已经删了）。");
+        var name = mode.Name;
+        _scenes.RemoveMode(entry, mode);
+        await _scenes.SaveAsync();
+        Emit("data.changed", new { what = "scenes" });
+        return new { ok = true, entryId, modeId, message = $"删掉了模式「{name}」。" };
+    }
+
+    /// <summary>
+    /// <c>scenelib.mode.set</c>：{entryId, modeId, lighting?, timeRanges?}。
+    /// lighting 认 dim / normal / bright；timeRanges 是逗号分隔的区间（如 "22:00-06:00,12:00-13:00"），
+    /// 空串 = 不由时间触发。背景与 BGM 要素材库的选择器，这一版先不动。
+    /// </summary>
+    private async Task<object?> SceneLibModeSetAsync(JsonElement p)
+    {
+        await _scenes.LoadAsync();
+        var entryId = OptionalText(p, "entryId").Trim();
+        var modeId = OptionalText(p, "modeId").Trim();
+        if (entryId.Length == 0 || modeId.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "scenelib.mode.set 需要 {entryId, modeId}。");
+        var entry = _scenes.Library.FirstOrDefault(row => row.Id == entryId)
+                    ?? throw new WebBridgeException("E_NOT_FOUND", "场景库里没有这一条。");
+        var mode = entry.Modes.FirstOrDefault(row => row.Id == modeId)
+                   ?? throw new WebBridgeException("E_NOT_FOUND", "这一条下面没有这个模式。");
+
+        if (p.TryGetProperty("lighting", out var lightingRow) && lightingRow.ValueKind == JsonValueKind.String)
+        {
+            var lighting = (lightingRow.GetString() ?? "").Trim().ToLowerInvariant();
+            if (lighting is not ("dim" or "normal" or "bright"))
+                throw new WebBridgeException("E_BAD_PARAMS", "lighting 只认 dim / normal / bright：" + lighting);
+            mode.Lighting = lighting;
+        }
+
+        if (p.TryGetProperty("timeRanges", out var rangeRow) && rangeRow.ValueKind == JsonValueKind.String)
+        {
+            var raw = rangeRow.GetString() ?? "";
+            var ranges = raw
+                .Split(new[] { ',', '，', ';', '；' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+            foreach (var range in ranges)
+            {
+                var parts = range.Split('-', StringSplitOptions.TrimEntries);
+                if (parts.Length != 2
+                    || !TimeSpan.TryParse(parts[0], out _) || !TimeSpan.TryParse(parts[1], out _))
+                    throw new WebBridgeException("E_BAD_PARAMS", $"时间区间要写成 HH:mm-HH:mm，这一条读不通：{range}");
+            }
+            mode.TimeRanges = ranges;
+        }
+
+        await _scenes.SaveAsync();
+        Emit("data.changed", new { what = "scenes" });
+        return new
+        {
+            ok = true,
+            entryId,
+            modeId,
+            lighting = mode.Lighting,
+            timeRanges = mode.TimeRanges,
+            message = $"「{mode.Name}」：灯光 {mode.Lighting}，时间 {(mode.TimeRanges.Count > 0 ? string.Join("、", mode.TimeRanges) : "不限")}。",
+        };
+    }
+
+    /// <summary>
+    /// <c>scenelib.apply</c>：{entryId, modeId?} 真的切换当前场景（画面、灯光、音乐一起走）。
+    /// 宿主那边的门控只作提醒：此刻不该用也会照切，并把提醒原话带回来。
+    /// </summary>
+    private async Task<object?> SceneLibApplyAsync(JsonElement p)
+    {
+        await _scenes.LoadAsync();
+        var entryId = OptionalText(p, "entryId").Trim();
+        if (entryId.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "scenelib.apply 需要 {entryId}。");
+        var entry = _scenes.Library.FirstOrDefault(row => row.Id == entryId)
+                    ?? throw new WebBridgeException("E_NOT_FOUND", "场景库里没有这一条：先刷新列表。");
+        var modeId = OptionalText(p, "modeId").Trim();
+        SceneMode? mode = null;
+        if (modeId.Length > 0)
+        {
+            mode = entry.Modes.FirstOrDefault(row => row.Id == modeId)
+                   ?? throw new WebBridgeException("E_NOT_FOUND", "这一条下面没有这个模式。");
+        }
+        var result = await _scenes.ApplyOptionAsync(entry, mode, Modules.Scene.SceneApplySource.Ai);
+        Emit("data.changed", new { what = "scenes" });
+        return new
+        {
+            ok = result.Applied,
+            status = result.Status,
+            message = result.Message,
+            visibleChange = result.VisibleChange,
             activeEntryId = _scenes.Active?.Id ?? "",
             activeModeId = _scenes.ActiveMode?.Id ?? "",
         };
