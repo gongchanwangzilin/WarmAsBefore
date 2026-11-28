@@ -5,6 +5,7 @@
              xmlns:motion="clr-namespace:WarmAsBefore.Helpers"
              xmlns:ctl="clr-namespace:WarmAsBefore.Controls"
              x:Class="WarmAsBefore.Views.WorldbookPage"
+             x:Name="Page"
              x:DataType="vm:WorldbookViewModel"
              Title="世界书"
              Shell.NavBarIsVisible="False"
@@ -91,7 +92,7 @@
                                                     motion:HoverFeel.Accent="True">
                                                 <Border.GestureRecognizers>
                                                     <TapGestureRecognizer
-                                                        Command="{Binding Source={RelativeSource AncestorType={x:Type vm:WorldbookViewModel}}, Path=EditCommand}"
+                                                        Command="{Binding Source={x:Reference Page}, Path=BindingContext.EditCommand}"
                                                         CommandParameter="{Binding Id}" />
                                                 </Border.GestureRecognizers>
                                                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="{DynamicResource WSpaceLoose}">
@@ -103,11 +104,11 @@
                                                     </VerticalStackLayout>
                                                     <Button Grid.Column="1" Text="编辑" Style="{StaticResource BtnGhostSm}"
                                                             VerticalOptions="Center"
-                                                            Command="{Binding Source={RelativeSource AncestorType={x:Type vm:WorldbookViewModel}}, Path=EditCommand}"
+                                                            Command="{Binding Source={x:Reference Page}, Path=BindingContext.EditCommand}"
                                                             CommandParameter="{Binding Id}" />
                                                     <Button Grid.Column="2" Text="删除" Style="{StaticResource BtnDangerSm}"
                                                             VerticalOptions="Center"
-                                                            Command="{Binding Source={RelativeSource AncestorType={x:Type vm:WorldbookViewModel}}, Path=DeleteCommand}"
+                                                            Command="{Binding Source={x:Reference Page}, Path=BindingContext.DeleteCommand}"
                                                             CommandParameter="{Binding Id}" />
                                                 </Grid>
                                             </Border>
@@ -184,7 +185,7 @@
                                                                 Placeholder="外观、背景、在这个世界里的位置" />
                                                         <Button Text="移除这个角色" Style="{StaticResource BtnDangerSm}"
                                                                 HorizontalOptions="Start"
-                                                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:WorldbookViewModel}}, Path=RemoveCharacterCommand}"
+                                                                Command="{Binding Source={x:Reference Page}, Path=BindingContext.RemoveCharacterCommand}"
                                                                 CommandParameter="{Binding .}" />
                                                     </VerticalStackLayout>
                                                 </Border>

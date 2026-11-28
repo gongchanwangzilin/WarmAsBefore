@@ -805,10 +805,12 @@
                                 <VerticalStackLayout Spacing="2" IsVisible="{Binding StateShared}">
                                     <Grid ColumnDefinitions="*,Auto">
                                         <Label Text="好感" Style="{StaticResource FieldLabel}" />
-                                        <Label Grid.Column="1" Text="{Binding Affection, StringFormat='{0:F0} / 100'}"
+                                        <Label Grid.Column="1" Text="{Binding AffectionPointsText}"
                                                Style="{StaticResource TxtCaption}" />
                                     </Grid>
-                                    <controls:ViewSlider Minimum="0" Maximum="100" Value="{Binding Affection}" />
+                                    <controls:ViewSlider Minimum="0" Maximum="1000" Value="{Binding Affection}" />
+                                    <Label Text="刻度是 0–1000 的点数，满 1000 是 Lv.10；每满 100 升一级。"
+                                           Style="{StaticResource TxtCaption}" LineHeight="1.3" />
                                 </VerticalStackLayout>
 
                                 <VerticalStackLayout Spacing="2" IsVisible="{Binding StateShared}">
@@ -860,11 +862,6 @@
                                             IsVisible="{Binding LibidoLocked}" />
                                 </VerticalStackLayout>
 
-                                <VerticalStackLayout Spacing="2" IsVisible="{Binding StateShared}">
-                                    <Label Text="好感积分（升级用的那把数）" Style="{StaticResource FieldLabel}" />
-                                    <Entry Style="{StaticResource Field}" Text="{Binding AffectionPoints}"
-                                           Keyboard="Numeric" />
-                                </VerticalStackLayout>
 
                                 <!-- 非共享角色：这一屏改的是「以后的存档从哪儿开始」，不是当前这一档。 -->
                                 <VerticalStackLayout Spacing="{DynamicResource WSpaceRegular}"
@@ -907,12 +904,6 @@
                                                    Style="{StaticResource TxtCaption}" />
                                         </Grid>
                                         <controls:ViewSlider Minimum="0" Maximum="100" Value="{Binding InitLibido}" />
-                                    </VerticalStackLayout>
-
-                                    <VerticalStackLayout Spacing="0">
-                                        <Label Text="好感积分（升级用的那把数）" Style="{StaticResource FieldLabel}" />
-                                        <Entry Style="{StaticResource Field}" Text="{Binding InitAffectionPoints}"
-                                               Keyboard="Numeric" />
                                     </VerticalStackLayout>
                                 </VerticalStackLayout>
 

@@ -12,8 +12,8 @@
     <!-- 带 Source 的绑定也走编译期生成，省掉运行时反射（XC0025）。 -->
     <MauiEnableXamlCBindingWithSourceCompilation>true</MauiEnableXamlCBindingWithSourceCompilation>
     <ApplicationTitle>温暖如初</ApplicationTitle>
-    <ApplicationDisplayVersion>1.65.0</ApplicationDisplayVersion>
-    <ApplicationVersion>76</ApplicationVersion>
+    <ApplicationDisplayVersion>1.66.0</ApplicationDisplayVersion>
+    <ApplicationVersion>77</ApplicationVersion>
     <!-- 兼容目标：Android 11 (API 30) 及以上；minSdk 设 24 (Android 7.0) 留余量。
          若未来要求支持 Android 9 (API 28)，保持 24 不变即可（代码侧无 28+ 专属 API 依赖）。 -->
     <AndroidMinSdkVersion>24</AndroidMinSdkVersion>
