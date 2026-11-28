@@ -325,6 +325,13 @@ public sealed class WebBridge
         "plugins.list" => await PluginsListAsync(),
         "worldbook.list" => await WorldbookListAsync(),
         "memory.tags" => await MemoryTagsAsync(p),
+        "memory.tag.add" => await MemoryTagAddAsync(p),
+        "memory.tag.remove" => await MemoryTagRemoveAsync(p),
+        "materials.list" => await MaterialsListAsync(),
+        "materials.importBackground" => await MaterialsImportBackgroundAsync(),
+        "materials.importMusic" => await MaterialsImportMusicAsync(),
+        "materials.rename" => await MaterialsRenameAsync(p),
+        "materials.delete" => await MaterialsDeleteAsync(p),
         "showcases.list" => await ShowcasesListAsync(),
         "memory.list" => await MemoryListAsync(p),
         "memory.add" => await MemoryAddAsync(p),
@@ -652,6 +659,119 @@ public sealed class WebBridge
         if (rel is null) throw new WebBridgeException("E_BACKEND", "这张图没能写成头像（角色不存在或格式不支持）。");
         Emit("data.changed", new { what = "characters" });
         return new { canceled = false, avatarUrl = AssetUrl(rel) };
+    }
+
+    // ==================== 素材库（背景 / 音乐） ====================
+
+    /// <summary>素材库服务：按需从 DI 取（它是单例，只在这里用）。</summary>
+    private MaterialLibrary? Materials => Application.Current?.Handler?.MauiContext?.Services?
+        .GetService(typeof(MaterialLibrary)) as MaterialLibrary;
+
+    /// <summary>
+    /// <c>materials.list</c>：背景库与音乐库两张表。
+    /// 背景给缩略图（MP4 用首帧缓存），音乐给时长 —— 列表要能一眼看出「这是哪张图、多长」。
+    /// </summary>
+    private async Task<object?> MaterialsListAsync()
+    {
+        var lib = Materials ?? throw new WebBridgeException("E_BACKEND", "素材库服务没有注册到 DI，读不了素材。");
+        await lib.EnsureLoadedAsync();
+        return new
+        {
+            backgrounds = lib.BackgroundItems
+                .Select(item => new
+                {
+                    id = item.Id,
+                    name = item.Name,
+                    format = item.Format,
+                    isVideo = string.Equals(item.Format, "mp4", StringComparison.OrdinalIgnoreCase),
+                    url = AssetUrl(item.RelPath),
+                    thumbUrl = AssetUrl(string.IsNullOrWhiteSpace(item.ThumbRelPath) ? item.RelPath : item.ThumbRelPath),
+                })
+                .ToList(),
+            music = lib.MusicItems
+                .Select(item => new
+                {
+                    id = item.Id,
+                    name = item.Name,
+                    format = item.Format,
+                    durationMs = item.DurationMs,
+                    url = AssetUrl(item.RelPath),
+                })
+                .ToList(),
+            roots = new { backgrounds = lib.BgRoot, audio = lib.AudioRoot },
+        };
+    }
+
+    /// <summary><c>materials.importBackground</c>：弹选图框，把图/视频拷进背景库（同名同内容会去重）。</summary>
+    private async Task<object?> MaterialsImportBackgroundAsync()
+    {
+        var lib = Materials ?? throw new WebBridgeException("E_BACKEND", "素材库服务没有注册到 DI，导不进去。");
+        var pick = await MainThread.InvokeOnMainThreadAsync(async () => await FilePicker.Default.PickAsync(
+            new PickOptions
+            {
+                PickerTitle = "选一张背景（JPG / PNG / MP4）",
+                FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+                {
+                    [DevicePlatform.WinUI] = new[] { ".jpg", ".jpeg", ".png", ".mp4" },
+                    [DevicePlatform.Android] = new[] { "image/*", "video/mp4" },
+                }),
+            }));
+        if (pick is null) return new { canceled = true, id = "", message = "" };
+
+        var (ok, message, item) = await lib.ImportBackgroundAsync(pick.FullPath);
+        if (!ok || item is null) throw new WebBridgeException("E_BACKEND", message.Length > 0 ? message : "这张背景没能进库。");
+        Emit("data.changed", new { what = "materials" });
+        return new { canceled = false, id = item.Id, message = message.Length > 0 ? message : $"导入了「{item.Name}」。" };
+    }
+
+    /// <summary><c>materials.importMusic</c>：弹选文件框，把音频拷进音乐库。</summary>
+    private async Task<object?> MaterialsImportMusicAsync()
+    {
+        var lib = Materials ?? throw new WebBridgeException("E_BACKEND", "素材库服务没有注册到 DI，导不进去。");
+        var pick = await MainThread.InvokeOnMainThreadAsync(async () => await FilePicker.Default.PickAsync(
+            new PickOptions
+            {
+                PickerTitle = "选一首音乐（MP3 / WAV / M4A）",
+                FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+                {
+                    [DevicePlatform.WinUI] = new[] { ".mp3", ".wav", ".m4a", ".ogg" },
+                    [DevicePlatform.Android] = new[] { "audio/*" },
+                }),
+            }));
+        if (pick is null) return new { canceled = true, id = "", message = "" };
+
+        var (ok, message, item) = await lib.ImportMusicAsync(pick.FullPath);
+        if (!ok || item is null) throw new WebBridgeException("E_BACKEND", message.Length > 0 ? message : "这首音乐没能进库。");
+        Emit("data.changed", new { what = "materials" });
+        return new { canceled = false, id = item.Id, message = message.Length > 0 ? message : $"导入了「{item.Name}」。" };
+    }
+
+    /// <summary><c>materials.rename</c>：改名字（只改显示名，不动文件）。</summary>
+    private async Task<object?> MaterialsRenameAsync(JsonElement p)
+    {
+        var lib = Materials ?? throw new WebBridgeException("E_BACKEND", "素材库服务没有注册到 DI，改不了名。");
+        var kind = OptionalText(p, "kind").Trim().ToLowerInvariant();
+        var id = OptionalText(p, "id").Trim();
+        var name = OptionalText(p, "name").Trim();
+        if (id.Length == 0 || name.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "materials.rename 需要 {kind, id, name}。");
+        var ok = kind == "music" ? await lib.RenameMusicAsync(id, name) : await lib.RenameBackgroundAsync(id, name);
+        if (!ok) throw new WebBridgeException("E_REJECTED", "这一件素材已经不在库里了。");
+        Emit("data.changed", new { what = "materials" });
+        return new { ok = true, id, name };
+    }
+
+    /// <summary><c>materials.delete</c>：从库里删掉这一件（文件一起删）。</summary>
+    private async Task<object?> MaterialsDeleteAsync(JsonElement p)
+    {
+        var lib = Materials ?? throw new WebBridgeException("E_BACKEND", "素材库服务没有注册到 DI，删不了。");
+        var kind = OptionalText(p, "kind").Trim().ToLowerInvariant();
+        var id = OptionalText(p, "id").Trim();
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "materials.delete 需要 {kind, id}。");
+        var ok = kind == "music" ? await lib.DeleteMusicAsync(id) : await lib.DeleteBackgroundAsync(id);
+        if (!ok) throw new WebBridgeException("E_REJECTED", "这一件素材已经不在库里了。");
+        Emit("data.changed", new { what = "materials" });
+        return new { ok = true, id };
     }
 
     // ==================== 角色写盘：建 / 存 / 删 / 导出 ====================
@@ -1259,6 +1379,38 @@ public sealed class WebBridge
                 })
                 .ToList(),
         };
+    }
+
+    /// <summary>
+    /// <c>memory.tag.add</c>：登记一个标签（只记「这个名字属于哪一类」，不凭空造一条记忆）。
+    /// 名字超过 12 个字就退回给用户：标签是给检索用的短扣子，太长反而谁也想不起来。
+    /// </summary>
+    private async Task<object?> MemoryTagAddAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        var tag = OptionalText(p, "tag").Trim();
+        var subject = OptionalText(p, "subject").Trim();
+        if (charId.Length == 0 || tag.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "memory.tag.add 需要 {charId, tag}。");
+        if (tag.Length > 12)
+            throw new WebBridgeException("E_REJECTED", "标签最多 12 个字：短一点才记得住、也才搜得到。");
+        var kind = subject.Length == 0 ? "event" : subject;
+        await _tags.RegisterAsync(charId, tag, kind);
+        Emit("data.changed", new { what = "characters" });
+        return new { ok = true, tag, subject = kind };
+    }
+
+    /// <summary><c>memory.tag.remove</c>：从标签表里删掉这个名字；本来就没有时如实说。</summary>
+    private async Task<object?> MemoryTagRemoveAsync(JsonElement p)
+    {
+        var charId = OptionalText(p, "charId");
+        var tag = OptionalText(p, "tag").Trim();
+        if (charId.Length == 0 || tag.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "memory.tag.remove 需要 {charId, tag}。");
+        var removed = await _tags.RemoveAsync(charId, tag);
+        if (removed == 0) throw new WebBridgeException("E_REJECTED", "标签表里没有这个标签。");
+        Emit("data.changed", new { what = "characters" });
+        return new { ok = true, tag };
     }
 
     /// <summary><c>memory.add</c>：手动记一条（角色工作室的「追加记忆」与记忆管理都用它）。</summary>

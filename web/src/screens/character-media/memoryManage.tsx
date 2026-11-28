@@ -74,6 +74,40 @@ export function MemoryManage({ bridge, navigate, back }: ScreenProps) {
     }
   };
 
+  /** 加标签：登记一个名字，TA 以后记人和事就多一个扣子。 */
+  const addTag = async () => {
+    if (!charId) return;
+    const name = window.prompt('加一个标签（最多 12 个字，比如「怕黑」「周三」）', '');
+    if (name === null || name.trim().length === 0) return;
+    setNote('');
+    try {
+      await bridge.request('memory.tag.add', { charId, tag: name.trim() });
+      setNote(`加上了「${name.trim()}」。`);
+      await load();
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : '这个标签没有加上。');
+    }
+  };
+
+  /** 删标签：从标签表里删掉这个名字（列表里现有的那些，写错就白删一次）。 */
+  const removeTag = async () => {
+    if (!charId) return;
+    if (tags.length === 0) {
+      setNote('标签表里还没有标签。');
+      return;
+    }
+    const name = window.prompt(`删哪一个？现在有：${tags.map((tag) => tag.name).join('、')}`, '');
+    if (name === null || name.trim().length === 0) return;
+    setNote('');
+    try {
+      await bridge.request('memory.tag.remove', { charId, tag: name.trim() });
+      setNote(`删掉了「${name.trim()}」。`);
+      await load();
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : '这个标签没有删掉。');
+    }
+  };
+
   /** 忘掉：真的从记忆库里删掉，所以先问一句。 */
   const forget = async (entry: MemoryEntryRow) => {
     if (!charId) return;
@@ -192,8 +226,8 @@ ${entry.text}
             }
             right={
               <span style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)', alignItems: 'flex-end' }}>
-                <GhostSm disabled>加标签</GhostSm>
-                <GhostSm disabled>删标签</GhostSm>
+                <GhostSm onClick={() => void addTag()}>加标签</GhostSm>
+                <GhostSm onClick={() => void removeTag()}>删标签</GhostSm>
               </span>
             }
           />

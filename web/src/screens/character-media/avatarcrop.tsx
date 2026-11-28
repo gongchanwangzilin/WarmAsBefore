@@ -1,23 +1,74 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PageShell } from '../../components/PageShell';
 import { PageHeader } from '../../components/kit';
 import type { ScreenProps } from '../types';
-import { GhostSm, PrimarySm, TextSm } from './parts';
+import { Cap, GhostSm, PrimarySm, TextSm } from './parts';
 
 const RULE = { position: 'absolute', background: 'var(--w-hairline)' } as const;
 
 /**
- * 头像裁剪（AvatarCropPage.xaml，119 行）：页头 + 正方形取景框 + 缩放条 + 底部取消/确认。
- * 原图要后端给（这里没有），所以取景框里是空框、缩放条按 HasImage 隐藏；
- * 三分线与「隐藏网格」是本地状态，「取消」走返回。
+ * 头像裁剪（AvatarCropPage.xaml，119 行）：取景框 + 网格 + 底部取消/确认。
+ * 这一版没有宿主侧的取图与缩放通路，所以「确认」走的是真实的
+ * `characters.importAvatar`：宿主弹图片选择器，选完直接写进这个角色的头像；
+ * 框里的图取自角色库的 avatarUrl —— 换完之后当场就能看见。
  */
-export function Avatarcrop({ back }: ScreenProps) {
+export function Avatarcrop({ bridge, query, back }: ScreenProps) {
   const [showGrid, setShowGrid] = useState(true);
+  const [charId, setCharId] = useState('');
+  const [name, setName] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+
+  const wanted = query.get('id')?.trim() ?? '';
+
+  useEffect(() => {
+    let alive = true;
+    void bridge
+      .request('characters.list', {})
+      .then((roster) => {
+        const target = roster.characters.find((row) => row.id === wanted) ?? roster.characters[0];
+        if (!target || !alive) return;
+        setCharId(target.id);
+        setName(target.name);
+        setAvatarUrl(target.avatarUrl ?? '');
+      })
+      .catch((cause: unknown) => {
+        if (alive) setNote(cause instanceof Error ? cause.message : '角色读不出来。');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [bridge, wanted]);
+
+  /** 确认：宿主弹图片选择器，选完这张就是这个角色的头像。 */
+  const pick = async () => {
+    if (!charId || busy) return;
+    setBusy(true);
+    setNote('');
+    try {
+      const result = await bridge.request('characters.importAvatar', { id: charId });
+      if (result.canceled) {
+        setNote('没有选图，头像没有换。');
+      } else {
+        setAvatarUrl(result.avatarUrl);
+        setNote('换好了。');
+      }
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : '这张图没有写进头像。');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <PageShell>
       <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-        <PageHeader title="裁剪头像" onBack={back} right={<GhostSm onClick={() => setShowGrid(true)}>↺ 重置</GhostSm>} />
+        <PageHeader
+          title={name ? `头像 · ${name}` : '头像'}
+          onBack={back}
+          right={<GhostSm onClick={() => setShowGrid(true)}>↺ 重置</GhostSm>}
+        />
 
         <div style={{ position: 'relative', flex: 1, minHeight: 420, background: 'var(--w-bg)', overflow: 'hidden' }}>
           <div style={{ position: 'absolute', inset: 0, background: 'var(--w-surface-tint)', opacity: 0.4 }} />
@@ -39,7 +90,11 @@ export function Avatarcrop({ back }: ScreenProps) {
               justifyContent: 'center',
             }}
           >
-            <span style={{ fontSize: 'var(--w-size-caption)', color: 'var(--w-ink-muted)' }}>头像</span>
+            {avatarUrl ? (
+              <img src={avatarUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            ) : (
+              <span style={{ fontSize: 'var(--w-size-caption)', color: 'var(--w-ink-muted)' }}>还没有头像</span>
+            )}
 
             {showGrid ? (
               <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} aria-hidden="true">
@@ -57,7 +112,7 @@ export function Avatarcrop({ back }: ScreenProps) {
             {showGrid ? '隐藏网格' : '显示网格'}
           </GhostSm>
           <span style={{ flex: 1, textAlign: 'center', fontSize: 'var(--w-size-caption)', color: 'var(--w-ink-muted)' }}>
-            原图由宿主给：这一版还没有取图与缩放通路
+            选图之后就按这张显示：网格只是帮你看构图
           </span>
         </div>
 
@@ -72,19 +127,22 @@ export function Avatarcrop({ back }: ScreenProps) {
           }}
         >
           <TextSm onClick={back}>取消</TextSm>
-          <span
-            style={{
-              textAlign: 'center',
-              fontSize: 'var(--w-size-caption)',
-              color: 'var(--w-ink-muted)',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            TA
+          <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+            <span
+              style={{
+                textAlign: 'center',
+                fontSize: 'var(--w-size-caption)',
+                color: 'var(--w-ink-muted)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {name || 'TA'}
+            </span>
+            {note ? <Cap>{note}</Cap> : null}
           </span>
-          <PrimarySm disabled>确认</PrimarySm>
+          <PrimarySm onClick={() => void pick()}>{busy ? '正在选图…' : '选一张图当头像'}</PrimarySm>
         </div>
       </div>
     </PageShell>

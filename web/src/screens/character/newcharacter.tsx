@@ -291,13 +291,7 @@ export function NewCharacter({ bridge, navigate, back }: ScreenProps) {
                       <BodySm>头像</BodySm>
                       <Caption>还没有头像（创建时会先用立绘）</Caption>
                     </div>
-                    <Actions>
-                      <PrimaryBtn disabled>选头像并裁剪</PrimaryBtn>
-                      <GlassButton size="sm" className="is-off">
-                        直接用这张图
-                      </GlassButton>
-                    </Actions>
-                    <Caption>裁剪会框成方脸，存成 512×512；直接用原图会保留原尺寸。</Caption>
+                    <Caption>建好之后在角色工作室里换：那里能选图、也能直接换头像。这里先不拦着你往下走。</Caption>
                   </Well>
 
                   <Caption>没有图也能创建：TA 会先以姓名首字出现在列表里，之后随时补图。</Caption>

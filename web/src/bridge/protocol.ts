@@ -178,6 +178,26 @@ export type SubProfileView =
       history: { at: string; reason: string; tone: string; notes: string[] }[];
     };
 
+/** 素材库的一件背景（MP4 用自己的首帧当缩略图）。 */
+export type MaterialBackground = {
+  id: string;
+  name: string;
+  format: string;
+  isVideo: boolean;
+  url: string;
+  thumbUrl: string;
+};
+
+/** 素材库的一首音乐。 */
+export type MaterialMusic = { id: string; name: string; format: string; durationMs: number; url: string };
+
+/** 素材库两张表 + 两个落盘目录。 */
+export type MaterialList = {
+  backgrounds: MaterialBackground[];
+  music: MaterialMusic[];
+  roots: { backgrounds: string; audio: string };
+};
+
 /** 关系网里的一个点（坐标已摊到 900×600 的画布上）。 */
 export type GraphNodeRow = {
   id: string;
@@ -431,6 +451,9 @@ export type Requests = {
     params: { charId: string; id: string; core: boolean };
     result: { ok: boolean; id: string; core: boolean };
   };
+  /** 标签表：人工加一个标签 / 删掉一个。 */
+  'memory.tag.add': { params: { charId: string; tag: string; subject?: string }; result: { ok: boolean; tag: string; subject: string } };
+  'memory.tag.remove': { params: { charId: string; tag: string }; result: { ok: boolean; tag: string } };
   /** 搜事件：宿主检索（话里 / 标签 / 联想 / 情绪 / 日期），每条带回命中理由。 */
   'memory.search': {
     params: { charId: string; query?: string };
@@ -717,6 +740,12 @@ export type Requests = {
       }[];
     };
   };
+  /** 素材库：列表、导入背景、导入音乐、改名、删除。 */
+  'materials.list': { params: Record<string, never>; result: MaterialList };
+  'materials.importBackground': { params: Record<string, never>; result: { canceled: boolean; id: string; message: string } };
+  'materials.importMusic': { params: Record<string, never>; result: { canceled: boolean; id: string; message: string } };
+  'materials.rename': { params: { kind: string; id: string; name: string }; result: { ok: boolean; id: string; name: string } };
+  'materials.delete': { params: { kind: string; id: string }; result: { ok: boolean; id: string } };
   /** 关系网：取整张网、原始 JSON、补线、连/断/调权重、忘掉一个点、存参数、量化检索。 */
   'memory.graph': { params: { charId: string }; result: GraphView };
   'memory.graph.json': { params: { charId: string }; result: { charId: string; json: string } };

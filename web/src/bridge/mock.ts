@@ -264,6 +264,7 @@ const handlers = {
       { term: '伞', cosine: 0.74, npmi: 0.51, turns: 6, via: '雨天' },
     ],
   }),
+  'characters.importAvatar': () => ({ canceled: false, avatarUrl: '' }),
   'characters.subProfile': () => ({
     exists: true,
     charId: 'demo',
@@ -346,6 +347,23 @@ const handlers = {
     sizeLabel: '128 KB',
     message: '已导出。',
   }),
+  'memory.tag.add': (params: Params<'memory.tag.add'>) => ({ ok: true, tag: params.tag, subject: params.subject || 'event' }),
+  'memory.tag.remove': (params: Params<'memory.tag.remove'>) => ({ ok: true, tag: params.tag }),
+  'materials.list': () => ({
+    backgrounds: [
+      { id: 'bg1', name: '书房 · 灯下', format: 'png', isVideo: false, url: '', thumbUrl: '' },
+      { id: 'bg2', name: '河边 · 傍晚', format: 'mp4', isVideo: true, url: '', thumbUrl: '' },
+    ],
+    music: [
+      { id: 'mu1', name: '雨声', format: 'mp3', durationMs: 182000, url: '' },
+      { id: 'mu2', name: '旧钢琴', format: 'wav', durationMs: 96000, url: '' },
+    ],
+    roots: { backgrounds: 'assets/backgrounds', audio: 'assets/audio' },
+  }),
+  'materials.importBackground': () => ({ canceled: false, id: 'bg' + Date.now(), message: '导入了。' }),
+  'materials.importMusic': () => ({ canceled: false, id: 'mu' + Date.now(), message: '导入了。' }),
+  'materials.rename': (params: Params<'materials.rename'>) => ({ ok: true, id: params.id, name: params.name }),
+  'materials.delete': (params: Params<'materials.delete'>) => ({ ok: true, id: params.id }),
   'memory.tags': () => ({
     tags: [
       { name: '雨天', subject: 'event', count: 3 },
