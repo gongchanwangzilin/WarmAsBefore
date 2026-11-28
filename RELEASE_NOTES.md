@@ -1,3 +1,14 @@
+# 温暖如初 v1.66.2
+
+还是只修 Android 构建，这次是清单合并：
+
+- 工程里 `SupportedOSPlatformVersion`（Android）写的是 **21**，而旁边的注释和 `AndroidMinSdkVersion` 一直写着 24。MAUI 只认前者，所以打包出来的清单真是 `minSdkVersion 21`；`androidx.camera.core` 要求 ≥23，合并清单时直接报 `XAAMM0000` 失败。
+- 现在统一成 **24**（Android 7.0），并删掉那条 MAUI 根本不读的旧属性，避免下次再被误导。
+
+Windows 与 1.66.0 / 1.66.1 功能一致。
+
+---
+
 # 温暖如初 v1.66.1
 
 承接 1.66.0，只修一件事：**Android 版编不过**。
