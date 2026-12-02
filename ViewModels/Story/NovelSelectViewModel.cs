@@ -66,7 +66,7 @@ public sealed partial class NovelSelectViewModel : ObservableObject
                 Toast.Error("解析失败：请检查 AI 配置或文本内容");
                 return;
             }
-            var entry = await _library.AddAsync(result);
+            var entry = await _library.AddAsync(result, pick.FullPath);
             await Refresh();
 
             // 展示完整性报告：让用户在上手前就知道「这个世界的剧情讲得全不全」。

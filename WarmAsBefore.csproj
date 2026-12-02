@@ -12,8 +12,8 @@
     <!-- 带 Source 的绑定也走编译期生成，省掉运行时反射（XC0025）。 -->
     <MauiEnableXamlCBindingWithSourceCompilation>true</MauiEnableXamlCBindingWithSourceCompilation>
     <ApplicationTitle>温暖如初</ApplicationTitle>
-    <ApplicationDisplayVersion>1.66.2</ApplicationDisplayVersion>
-    <ApplicationVersion>79</ApplicationVersion>
+    <ApplicationDisplayVersion>1.67.0</ApplicationDisplayVersion>
+    <ApplicationVersion>80</ApplicationVersion>
     <!-- 兼容目标：Android 7.0 (API 24) 及以上，targetSdk 跟到 36。
          真正生效的是 SupportedOSPlatformVersion —— AndroidMinSdkVersion 是 Xamarin 时代的旧属性，
          MAUI 不读它；这里曾经写 21，直到 androidx.camera.core（要求 ≥23）把它们撞在一起才发现。 -->

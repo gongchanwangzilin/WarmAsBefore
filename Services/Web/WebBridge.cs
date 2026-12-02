@@ -372,6 +372,9 @@ public sealed class WebBridge
         "novels.list" => await NovelsListAsync(),
         "novels.import" => await NovelsImportAsync(),
         "novels.delete" => await NovelsDeleteAsync(p),
+        "novels.play" => await NovelsPlayAsync(p),
+        "novels.answer" => await NovelsAnswerAsync(p),
+        "novels.character" => await NovelsCharacterAsync(p),
         "figures.list" => await FiguresListAsync(),
         "figures.preview" => await FiguresPreviewAsync(p),
         "figures.import" => await FiguresImportAsync(p),
@@ -2357,7 +2360,7 @@ public sealed class WebBridge
             throw new WebBridgeException("E_REJECTED",
                 "这本书没能读成世界：文本是空的，或者模型没有应答（先在设置里填好 API Key 再试）。");
 
-        var entry = await _novels.AddAsync(result);
+        var entry = await _novels.AddAsync(result, pick.FullPath);
         Emit("data.changed", new { what = "novels" });
         return new
         {
@@ -2404,6 +2407,122 @@ public sealed class WebBridge
             App.WriteLog("WebBridge.NovelsList -> " + ex.Message);
             throw new WebBridgeException("E_BACKEND", "平行宇宙列表读不出来：" + ex.Message);
         }
+    }
+
+    /// <summary>把宿主的小说条目摊成剧本原料：演出逻辑只认 PlayScript，不认存储模型。</summary>
+    private static Modules.NovelImport.PlayScript ScriptOf(NovelEntry entry) => new(
+        entry.Title,
+        entry.Summary,
+        entry.Characters,
+        entry.Branches
+            .Select(b => new Modules.NovelImport.PlayBranch(b.Description ?? "", b.Options ?? Array.Empty<string>()))
+            .ToList(),
+        entry.KeyEvents);
+
+    /// <summary>
+    /// <c>novels.play</c>：取一节剧本（第 node 节，缺省从第一节开始）。
+    /// 叙述来自导入时摘出的分支描述/关键事件，选项来自 PlotBranch.Options —— 全是盘上的数据，不问模型。
+    /// </summary>
+    private async Task<object?> NovelsPlayAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "novels.play 需要 {id}。");
+        var entry = await _novels.GetAsync(id)
+            ?? throw new WebBridgeException("E_REJECTED", "这一份平行宇宙已经不在了。");
+        var at = p.TryGetProperty("node", out var nodeEl) && nodeEl.ValueKind == JsonValueKind.Number
+            ? nodeEl.GetInt32()
+            : 0;
+        var node = Modules.NovelImport.NovelPlaybook.Node(ScriptOf(entry), at);
+        return new
+        {
+            id,
+            title = entry.Title,
+            titleCharacters = entry.Characters,
+            index = node.Index,
+            total = node.Total,
+            narration = node.Narration,
+            options = node.Options,
+            ended = node.Ended,
+            anchor = node.Anchor,
+        };
+    }
+
+    /// <summary>
+    /// <c>novels.answer</c>：回答这一节 —— 要么给 option（点选），要么给 text（自己打字）。
+    /// 打字走本地二元组匹配；匹配不上就回 matched=false 并在 note 里说清这一节只有哪几条路，不编剧情。
+    /// </summary>
+    private async Task<object?> NovelsAnswerAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        if (id.Length == 0) throw new WebBridgeException("E_BAD_PARAMS", "novels.answer 需要 {id}。");
+        var entry = await _novels.GetAsync(id)
+            ?? throw new WebBridgeException("E_REJECTED", "这一份平行宇宙已经不在了。");
+        var at = p.TryGetProperty("node", out var nodeEl) && nodeEl.ValueKind == JsonValueKind.Number
+            ? nodeEl.GetInt32()
+            : 0;
+        int? option = p.TryGetProperty("option", out var optEl) && optEl.ValueKind == JsonValueKind.Number
+            ? optEl.GetInt32()
+            : null;
+        var text = OptionalText(p, "text");
+
+        var answer = Modules.NovelImport.NovelPlaybook.Answer(ScriptOf(entry), at, text, option);
+        return new
+        {
+            matched = answer.Matched,
+            matchedOption = answer.MatchedOption,
+            how = answer.How,
+            reply = answer.Reply,
+            note = answer.Note,
+            next = new
+            {
+                index = answer.Next.Index,
+                total = answer.Next.Total,
+                narration = answer.Next.Narration,
+                options = answer.Next.Options,
+                ended = answer.Next.Ended,
+                anchor = answer.Next.Anchor,
+            },
+        };
+    }
+
+    /// <summary>
+    /// <c>novels.character</c>：从这本书里抽某个人的设定（本地扫原文，不经模型）。
+    /// 旧版本导入的世界没有存原文，这时只回索引能给的（分支/事件里提到他的句子）并把 sourceMissing 置真，
+    /// 让界面说清「只有索引」。名字不在角色表里也不拦，原文里出现就算。
+    /// </summary>
+    private async Task<object?> NovelsCharacterAsync(JsonElement p)
+    {
+        var id = OptionalText(p, "id").Trim();
+        var name = OptionalText(p, "name").Trim();
+        if (id.Length == 0 || name.Length == 0)
+            throw new WebBridgeException("E_BAD_PARAMS", "novels.character 需要 {id, name}。");
+        var entry = await _novels.GetAsync(id)
+            ?? throw new WebBridgeException("E_REJECTED", "这一份平行宇宙已经不在了。");
+
+        var source = await _novels.ReadSourceAsync(id);
+        Modules.NovelImport.CharacterSetting card;
+        try
+        {
+            card = Modules.NovelImport.NovelPlaybook.Extract(ScriptOf(entry), name, source);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new WebBridgeException("E_BAD_PARAMS", ex.Message);
+        }
+
+        return new
+        {
+            name = card.Name,
+            title = entry.Title,
+            fromSource = card.FromSource,
+            sourceMissing = source is null,
+            sourceLength = card.SourceLength,
+            mentions = card.Mentions,
+            quotes = card.Quotes,
+            relations = card.Relations.Select(r => new { name = r.Name, count = r.Count }).ToList(),
+            events = card.Events,
+            branches = card.Branches,
+        };
     }
 
     /// <summary>素材 URL：存储根挂在 wab.assets 上，相对路径直接拼过来。空路径 = 没有素材。</summary>

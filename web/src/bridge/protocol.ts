@@ -1071,6 +1071,57 @@ export type Requests = {
     result: { canceled: boolean; id: string; title: string; characters?: number; events?: number; message: string };
   };
   'novels.delete': { params: { id: string }; result: { ok: boolean; id: string } };
+  /**
+   * 平行宇宙的本地演出：取一节剧本、回答一节、从原文里抽某人的设定。
+   * 三条都不经模型 —— 剧本是导入时摘出来的分支，回答是本地文本匹配。
+   */
+  'novels.play': {
+    params: { id: string; node?: number };
+    result: {
+      id: string;
+      title: string;
+      titleCharacters: string[];
+      index: number;
+      total: number;
+      narration: string;
+      options: string[];
+      ended: boolean;
+      anchor: string;
+    };
+  };
+  'novels.answer': {
+    params: { id: string; node: number; text?: string; option?: number };
+    result: {
+      matched: boolean;
+      matchedOption: number;
+      how: string;
+      reply: string;
+      note: string;
+      next: {
+        index: number;
+        total: number;
+        narration: string;
+        options: string[];
+        ended: boolean;
+        anchor: string;
+      };
+    };
+  };
+  'novels.character': {
+    params: { id: string; name: string };
+    result: {
+      name: string;
+      title: string;
+      fromSource: boolean;
+      sourceMissing: boolean;
+      sourceLength: number;
+      mentions: number;
+      quotes: string[];
+      relations: { name: string; count: number }[];
+      events: string[];
+      branches: string[];
+    };
+  };
   /** 用量账本：一页的统计、录单价、导出 CSV。 */
   'usage.stats': { params: { days?: number }; result: UsageStatsView };
   'usage.price.set': {

@@ -243,6 +243,58 @@ const MOCK_NOVELS = [
   },
 ];
 
+/** 预览用的剧本：一份小说被拆成两节，各有选项。真宿主里这些来自 PlotBranch。 */
+const MOCK_NOVEL_SCRIPT: Record<string, { narration: string; options: string[] }[]> = {
+  'novel-demo': [
+    {
+      narration: '桂花巷的第六年，秋天。她站在巷口那棵树下，手里提着两袋刚买的橘子。',
+      options: ['上前帮她提一袋', '站在原地看着她'],
+    },
+    {
+      narration: '她笑了一下，把其中一袋塞进你怀里：「正好，帮我提回去。」',
+      options: ['问她这六年过得怎么样'],
+    },
+  ],
+};
+
+/** 与宿主 NovelPlaybook.Similarity 同一套规则：去标点后按二元组重合算，比例到 0.34 才算命中。 */
+function mockSimilarity(a: string, b: string): number {
+  const norm = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const grams = (text: string) => {
+    const out: string[] = [];
+    if (text.length === 1) return [text];
+    for (let i = 0; i + 1 < text.length; i++) out.push(text.slice(i, i + 2));
+    return out;
+  };
+  const left = grams(norm(a));
+  const right = grams(norm(b));
+  if (left.length === 0 || right.length === 0) return 0;
+  const pool = new Map<string, number>();
+  for (const g of right) pool.set(g, (pool.get(g) ?? 0) + 1);
+  let shared = 0;
+  for (const g of left) {
+    const n = pool.get(g) ?? 0;
+    if (n > 0) {
+      shared += 1;
+      pool.set(g, n - 1);
+    }
+  }
+  return shared / Math.max(left.length, right.length);
+}
+
+function mockNode(id: string, index: number) {
+  const script = MOCK_NOVEL_SCRIPT[id] ?? MOCK_NOVEL_SCRIPT['novel-demo'];
+  const at = Math.min(Math.max(index, 0), script.length - 1);
+  return {
+    index: at,
+    total: script.length,
+    narration: script[at].narration,
+    options: script[at].options,
+    ended: at >= script.length - 1,
+    anchor: '',
+  };
+}
+
 /** 假棋局：15×15 五子棋，玩家 ● 与假 AI ○。这里只是让浏览器预览走得动，胜负判定也照五连算。 */
 const MOCK_BOARD: string[][] = Array.from({ length: 15 }, () => Array.from({ length: 15 }, () => ''));
 
@@ -745,6 +797,83 @@ const handlers = {
     message: '导入了「雨停之前」：4 个人物、12 件关键事件。',
   }),
   'novels.delete': (params: Params<'novels.delete'>) => ({ ok: true, id: params.id }),
+  'novels.play': (params: Params<'novels.play'>) => {
+    const row = MOCK_NOVELS.find((n) => n.id === params.id) ?? MOCK_NOVELS[0];
+    const node = mockNode(row.id, params.node ?? 0);
+    return { id: row.id, title: row.title, titleCharacters: [...row.characters], ...node };
+  },
+  'novels.answer': (params: Params<'novels.answer'>) => {
+    const row = MOCK_NOVELS.find((n) => n.id === params.id) ?? MOCK_NOVELS[0];
+    const here = mockNode(row.id, params.node);
+    if (typeof params.option === 'number') {
+      if (params.option < 0 || params.option >= here.options.length) {
+        return {
+          matched: false,
+          matchedOption: -1,
+          how: 'option',
+          reply: '',
+          note: `这一节只有 ${here.options.length} 个选项，没有第 ${params.option + 1} 个。`,
+          next: here,
+        };
+      }
+      const next = mockNode(row.id, here.index + 1);
+      return {
+        matched: true,
+        matchedOption: params.option,
+        how: 'option',
+        reply: here.ended ? `「${here.options[params.option]}」——到这里这本书就讲完了。` : next.narration,
+        note: here.ended ? '已经走到最后一节：这一步是结局，没有下一节了。' : `走到了第 ${next.index + 1}/${next.total} 节。`,
+        next,
+      };
+    }
+    const said = (params.text ?? '').trim();
+    if (!said) {
+      return { matched: false, matchedOption: -1, how: 'text', reply: '', note: '先说一句想做什么，再说走不走。', next: here };
+    }
+    if (here.options.length === 0) {
+      return { matched: true, matchedOption: -1, how: 'text', reply: here.narration, note: '这一节没有分支选项：说什么都只是说给这个世界听，剧情不会因此拐弯。', next: here };
+    }
+    let best = -1;
+    let score = 0;
+    here.options.forEach((option, index) => {
+      const s = mockSimilarity(said, option);
+      if (s > score) {
+        score = s;
+        best = index;
+      }
+    });
+    if (best >= 0 && score >= 0.34) {
+      const next = mockNode(row.id, here.index + 1);
+      return {
+        matched: true,
+        matchedOption: best,
+        how: 'text',
+        reply: here.ended ? `「${here.options[best]}」——到这里这本书就讲完了。` : next.narration,
+        note: here.ended ? '已经走到最后一节：这一步是结局，没有下一节了。' : `走到了第 ${next.index + 1}/${next.total} 节。`,
+        next,
+      };
+    }
+    return {
+      matched: false,
+      matchedOption: -1,
+      how: 'text',
+      reply: '',
+      note: `本地匹配不上这条路（相似度 ${score.toFixed(2)}，要到 0.34 才算）。这一节可走的是：${here.options.join(' / ')}。换个说法，或者直接点选项。`,
+      next: here,
+    };
+  },
+  'novels.character': (params: Params<'novels.character'>) => ({
+    name: params.name,
+    title: (MOCK_NOVELS.find((n) => n.id === params.id) ?? MOCK_NOVELS[0]).title,
+    fromSource: false,
+    sourceMissing: true,
+    sourceLength: 0,
+    mentions: 0,
+    quotes: [],
+    relations: [],
+    events: [],
+    branches: [],
+  }),
   'usage.stats': () => {
     const span = (calls: number, prompt: number, completion: number, cached: number, cost: number) => ({
       calls,

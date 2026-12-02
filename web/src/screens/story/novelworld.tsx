@@ -1,153 +1,347 @@
-import { useEffect, useState } from 'react';
-import { Field, PageHeader } from '../../components/kit';
+import { useCallback, useEffect, useState } from 'react';
+import { Card, Empty, Field, PageHeader, Sep } from '../../components/kit';
 import { Glass } from '../../components/Glass';
+import { GlassButton } from '../../components/GlassButton';
 import { PageShell } from '../../components/PageShell';
 import { SignalButton } from '../../components/SignalButton';
 import type { ScreenProps } from '../types';
 
-type NovelRow = {
-  id: string;
-  title: string;
-  summary: string;
-  characters: string[];
-  branches: number;
+type PlayNode = {
+  index: number;
+  total: number;
+  narration: string;
+  options: string[];
+  ended: boolean;
+  anchor: string;
 };
 
-type NovelMessageRow = { text: string; mine: boolean };
+type LogLine = { mine: boolean; text: string; cap?: string };
 
-/** 开场那句：与 NovelWorldViewModel.LoadAsync 里的欢迎语同文。 */
-function welcomeOf(novel: NovelRow): string {
-  if (novel.characters.length === 0) return `欢迎来到《${novel.title}》的平行宇宙。\n\n${novel.summary}`;
-  return (
-    `欢迎来到《${novel.title}》的平行宇宙。你是误入这个世界的旅人，\n` +
-    `这里生活着：${novel.characters.join('、')}。` +
-    '这里的角色会把你当成这个世界的一部分，和你一起经历接下来的故事。'
-  );
-}
+type CharacterCard = {
+  name: string;
+  fromSource: boolean;
+  sourceMissing: boolean;
+  sourceLength: number;
+  mentions: number;
+  quotes: string[];
+  relations: { name: string; count: number }[];
+  events: string[];
+  branches: string[];
+};
 
 /**
- * 平行宇宙对话：NovelWorldPage.xaml。
- * 从 ?id= 取一部小说（没有对应 id 就用第一部），页头是它的书名与世界角色，
- * 开场气泡是它自己的欢迎语。回复本身还没有接口：发出去的话会留在气泡里，
- * 但下面明写「没有人会接这句」，不编一句世界沉默的假台词。
+ * 平行宇宙：NovelWorldPage.xaml 的 Web 版，但这里不是聊天页 ——
+ * 导入时模型把小说拆成了「叙述 + 选项」，这一页把那几节当剧本演，全程不问模型。
+ *
+ * 回答有两条路：点选项，或者自己打字。打字走宿主 NovelPlaybook 的本地二元组匹配，
+ * 匹配不上就如实说「这一节没有这条路」并列出可走的几条 —— 页面不补一句剧情糊过去。
  */
-export function Novelworld({ bridge, query, back }: ScreenProps) {
-  const [novels, setNovels] = useState<NovelRow[]>([]);
-  const [messages, setMessages] = useState<NovelMessageRow[]>([]);
+export function Novelworld({ bridge, query, back, navigate }: ScreenProps) {
+  const id = query.get('id') ?? '';
+  const [title, setTitle] = useState('');
+  const [characters, setCharacters] = useState<string[]>([]);
+  const [node, setNode] = useState<PlayNode | null>(null);
+  const [log, setLog] = useState<LogLine[]>([]);
   const [input, setInput] = useState('');
-  const [readError, setReadError] = useState('');
-  const [sendNote, setSendNote] = useState('');
-  const id = query.get('id');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [card, setCard] = useState<CharacterCard | null>(null);
+  const [cardError, setCardError] = useState('');
+  const [cardBusy, setCardBusy] = useState('');
+  const [typedName, setTypedName] = useState('');
 
   useEffect(() => {
     let alive = true;
+    if (!id) {
+      setError('没有指定哪一份平行宇宙。');
+      return;
+    }
     bridge
-      .request('novels.list', {})
-      .then((result) => {
+      .request('novels.play', { id })
+      .then((view) => {
         if (!alive) return;
-        setNovels(
-          result.novels.map((novel) => ({
-            id: novel.id,
-            title: novel.title,
-            summary: novel.summary,
-            characters: novel.characters,
-            branches: novel.branches,
-          })),
-        );
+        setTitle(view.title);
+        setCharacters(view.titleCharacters);
+        setNode({
+          index: view.index,
+          total: view.total,
+          narration: view.narration,
+          options: view.options,
+          ended: view.ended,
+          anchor: view.anchor,
+        });
+        setLog([{ mine: false, text: view.narration, cap: view.anchor || undefined }]);
       })
       .catch((cause: unknown) => {
         if (!alive) return;
-        setReadError(`平行宇宙列表读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+        setError(`这一份读不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
       });
     return () => {
       alive = false;
     };
-  }, [bridge]);
+  }, [bridge, id]);
 
-  const novel = novels.find((row) => row.id === id) ?? novels[0] ?? null;
+  const answer = useCallback(
+    async (payload: { option?: number; text?: string }) => {
+      if (!node || busy) return;
+      setBusy(true);
+      setNote('');
+      try {
+        const result = await bridge.request('novels.answer', {
+          id,
+          node: node.index,
+          ...payload,
+        });
+        if (!result.matched) {
+          setNote(result.note);
+          if (payload.text) setLog((lines) => [...lines, { mine: true, text: payload.text! }]);
+          return;
+        }
+        const picked = typeof payload.option === 'number' ? node.options[payload.option] : (payload.text ?? '').trim();
+        setLog((lines) => [
+          ...lines,
+          { mine: true, text: payload.text?.trim() || picked },
+          { mine: false, text: result.reply, cap: result.next.anchor || undefined },
+        ]);
+        setInput('');
+        setNode({
+          index: result.next.index,
+          total: result.next.total,
+          narration: result.next.narration,
+          options: result.next.options,
+          ended: result.next.ended,
+          anchor: result.next.anchor,
+        });
+        setNote(result.note);
+      } catch (cause) {
+        setNote(`这一步没有走成：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [bridge, busy, id, node],
+  );
 
-  useEffect(() => {
-    if (!novel) return;
-    setMessages([{ text: welcomeOf(novel), mine: false }]);
-  }, [novel]);
-
-  const worldLabel =
-    novel === null ? '' : novel.characters.length > 0 ? `世界角色：${novel.characters.join('、')}` : '未知世界';
-
-  const send = () => {
-    const text = input;
-    if (!text.trim()) return;
-    setInput('');
-    setMessages((list) => [...list, { text, mine: true }]);
-    setSendNote('这一部还没有接上回复接口：这句话留在气泡里，宿主那边没有人接。');
-  };
+  const extract = useCallback(
+    async (name: string) => {
+      setCardBusy(name);
+      setCardError('');
+      try {
+        const result = await bridge.request('novels.character', { id, name });
+        setCard({
+          name: result.name,
+          fromSource: result.fromSource,
+          sourceMissing: result.sourceMissing,
+          sourceLength: result.sourceLength,
+          mentions: result.mentions,
+          quotes: result.quotes,
+          relations: result.relations,
+          events: result.events,
+          branches: result.branches,
+        });
+      } catch (cause) {
+        setCard(null);
+        setCardError(`这份设定抽不出来：${cause instanceof Error ? cause.message : '宿主没有说明原因'}`);
+      } finally {
+        setCardBusy('');
+      }
+    },
+    [bridge, id],
+  );
 
   return (
     <PageShell>
-      <PageHeader title={novel?.title ?? '平行宇宙'} subtitle={worldLabel || undefined} onBack={back} />
+      <PageHeader
+        title={title || '平行宇宙'}
+        subtitle={characters.length > 0 ? `世界角色：${characters.join('、')}` : undefined}
+        onBack={back}
+      />
 
       <div className="screen" style={{ maxWidth: 960 }}>
-        {readError ? (
-          <p style={{ margin: 0, fontSize: 'var(--w-size-caption)', color: 'var(--w-signal)', lineHeight: 1.6 }}>{readError}</p>
+        {error ? (
+          <p className="cap cap--warn">
+            {error}{' '}
+            <button type="button" className="m-btn m-btn--sm" onClick={() => navigate('/novelselect')}>
+              去平行宇宙列表
+            </button>
+          </p>
         ) : null}
-        {sendNote ? (
-          <p style={{ margin: 0, fontSize: 'var(--w-size-caption)', color: 'var(--w-ink-muted)', lineHeight: 1.6 }}>{sendNote}</p>
-        ) : null}
-        {novel ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            {novel.summary.trim() ? (
-              <p style={{ margin: 0, fontSize: 'var(--w-size-small)', color: 'var(--w-ink-muted)', lineHeight: 1.7 }}>
-                {novel.summary}
-              </p>
-            ) : null}
-            <span className="cap">{`分支：${novel.branches}`}</span>
+
+        {!error && !node ? (
+          <div style={{ display: 'flex', justifyContent: 'center', minHeight: 'clamp(160px, 32vh, 300px)', alignItems: 'center' }}>
+            <Empty title="正在翻开这本书" reason="读剧本只用盘上的数据，不问模型。" />
           </div>
         ) : null}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-1)' }}>
-          {messages.map((message, index) => (
-            <div key={index} style={{ display: 'flex', justifyContent: message.mine ? 'flex-end' : 'flex-start' }}>
-              <div
+        {node ? (
+          <>
+            <Glass as="div" tone="card" radius={12} style={{ padding: 'var(--w-space-4)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--w-space-3)' }}>
+                <span className="cap">{`第 ${node.index + 1}/${node.total} 节`}</span>
+                <span className="cap">{node.ended ? '已是最后一节' : '本地剧本 · 不走模型'}</span>
+              </div>
+              <p
                 style={{
-                  maxWidth: 'min(480px, 86%)',
-                  padding: 'var(--w-space-2) var(--w-space-3)',
-                  borderRadius: 'var(--w-radius-well)',
-                  background: message.mine ? 'var(--w-tint-button)' : 'var(--w-tint-card)',
-                  color: 'var(--w-ink-body)',
+                  margin: 'var(--w-space-2) 0 0',
                   fontSize: 'var(--w-size-body)',
-                  lineHeight: 1.6,
+                  lineHeight: 1.8,
                   whiteSpace: 'pre-wrap',
+                  color: 'var(--w-ink-body)',
                 }}
               >
-                {message.text}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+                {node.narration}
+              </p>
+              {node.anchor ? <span className="cap">{`锚点：${node.anchor}`}</span> : null}
+            </Glass>
 
-      <Glass
-        as="div"
-        tone="bar"
-        radius={0}
-        style={{ position: 'sticky', bottom: 0, zIndex: 5, borderTop: '1px solid var(--w-hairline)' }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--w-space-2)', padding: 'var(--w-space-2) var(--w-pad-page)' }}>
-          <div
-            style={{
-              flex: 1,
-              display: 'flex',
-              alignItems: 'center',
-              padding: '0 10px',
-              borderRadius: 'var(--w-radius-well)',
-              background: 'var(--w-surface-tint)',
-            }}
-          >
-            <Field label="对这个世界说点什么" value={input} onChange={setInput} placeholder="对这个世界说点什么…" />
-          </div>
-          <SignalButton onClick={send}>发送</SignalButton>
-        </div>
-      </Glass>
+            {log.length > 1 ? (
+              <Card title="走过的话" note="点选项和自己打的字都记在这里；宿主没接上的那句不会被编出来。">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-1)' }}>
+                  {log.slice(0, -1).map((line, index) => (
+                    <div key={index} style={{ display: 'flex', justifyContent: line.mine ? 'flex-end' : 'flex-start' }}>
+                      <div
+                        style={{
+                          maxWidth: 'min(520px, 88%)',
+                          padding: 'var(--w-space-2) var(--w-space-3)',
+                          borderRadius: 'var(--w-radius-well)',
+                          background: line.mine ? 'var(--w-tint-button)' : 'var(--w-tint-card)',
+                          color: 'var(--w-ink-body)',
+                          fontSize: 'var(--w-size-small)',
+                          lineHeight: 1.7,
+                          whiteSpace: 'pre-wrap',
+                        }}
+                      >
+                        {line.text}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            ) : null}
+
+            <Card title="这一节怎么走" note="点一条路，或者自己打一句话 —— 打字由本地比对决定走不走得通。">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)' }}>
+                {node.options.length === 0 ? (
+                  <span className="cap">这一节没有分支选项：话能说，剧情不再拐弯。</span>
+                ) : (
+                  node.options.map((option, index) => (
+                    <div key={option} style={{ display: 'flex' }}>
+                      <GlassButton size="sm" onClick={() => void answer({ option: index })}>
+                        {option}
+                      </GlassButton>
+                    </div>
+                  ))
+                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--w-space-2)' }}>
+                  <div
+                    style={{
+                      flex: 1,
+                      display: 'flex',
+                      alignItems: 'center',
+                      padding: '0 10px',
+                      borderRadius: 'var(--w-radius-well)',
+                      background: 'var(--w-surface-tint)',
+                    }}
+                  >
+                    <Field
+                      label="或者自己回答这一节"
+                      value={input}
+                      onChange={setInput}
+                      placeholder="或者自己回答这一节…"
+                    />
+                  </div>
+                  <SignalButton
+                    onClick={() => {
+                      if (!input.trim()) return;
+                      void answer({ text: input });
+                    }}
+                  >
+                    回答
+                  </SignalButton>
+                </div>
+                {busy ? <span className="cap">正在本地比对…</span> : null}
+                {note ? <span className="cap">{note}</span> : null}
+              </div>
+            </Card>
+
+            <Card
+              title="从这本书里抽一个人的设定"
+              note="本地扫原文：出场句子、和谁一起出现、牵到哪些事件与分支。旧导入没有存原文时只给索引里那几句。"
+            >
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--w-space-2)' }}>
+                {characters.length === 0 ? (
+                  <span className="cap">导入时没有摘出角色名，原文里出现过的名字也可以直接查。</span>
+                ) : (
+                  characters.map((name) => (
+                    <GlassButton key={name} size="sm" onClick={() => void extract(name)}>
+                      {cardBusy === name ? `${name}·抽取中…` : name}
+                    </GlassButton>
+                  ))
+                )}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    padding: '0 10px',
+                    borderRadius: 'var(--w-radius-well)',
+                    background: 'var(--w-surface-tint)',
+                    minWidth: 200,
+                  }}
+                >
+                  <Field
+                    label="按名字查（原文里出现即可）"
+                    value={typedName}
+                    onChange={setTypedName}
+                    placeholder="不在上面就自己输名字…"
+                  />
+                </div>
+                <GlassButton
+                  size="sm"
+                  onClick={() => {
+                    const name = typedName.trim();
+                    if (name) void extract(name);
+                  }}
+                >
+                  {typedName.trim() && cardBusy === typedName.trim() ? '抽取中…' : '抽这个人的设定'}
+                </GlassButton>
+              </div>
+              {cardError ? <span className="cap cap--warn">{cardError}</span> : null}
+              {card ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--w-space-2)', marginTop: 'var(--w-space-3)' }}>
+                  <Sep />
+                  <span style={{ fontSize: 'var(--w-size-body)', color: 'var(--w-ink-body)' }}>
+                    {card.name}·出场 {card.mentions} 句
+                    {card.sourceMissing
+                      ? '（这本书没有存原文：只给了索引里的条目）'
+                      : card.fromSource
+                        ? `（原文 ${card.sourceLength} 字里摘的）`
+                        : '（原文里没有出现这个名字）'}
+                  </span>
+                  {card.quotes.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {card.quotes.map((quote, index) => (
+                        <span key={index} className="cap">{`· ${quote}`}</span>
+                      ))}
+                    </div>
+                  ) : null}
+                  {card.relations.length > 0 ? (
+                    <span className="cap">
+                      {`同场出现：${card.relations.map((r) => `${r.name}(${r.count})`).join('、')}`}
+                    </span>
+                  ) : null}
+                  {card.events.map((event, index) => (
+                    <span key={`e${index}`} className="cap">{`事件 · ${event}`}</span>
+                  ))}
+                  {card.branches.map((branch, index) => (
+                    <span key={`b${index}`} className="cap">{`分支 · ${branch}`}</span>
+                  ))}
+                </div>
+              ) : null}
+            </Card>
+          </>
+        ) : null}
+      </div>
     </PageShell>
   );
 }

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <RootNamespace>WabNovelPlaySelfTest</RootNamespace>
+    <AssemblyName>NovelPlaySelfTest</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 只编译零依赖的本地演出逻辑（NovelPlaybook），不引用整个 MAUI 工程 -->
+    <Compile Include="Program.cs" />
+    <Compile Include="../../Modules/NovelImport/NovelPlaybook.cs" Link="NovelPlaybook.cs" />
+  </ItemGroup>
+</Project>
